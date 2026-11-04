@@ -1,0 +1,75 @@
+
+# ==========================================
+# PYTHON VIRTUAL ENVIRONMENTS
+# ==========================================
+
+.venv/
+venv/
+
+
+# ==========================================
+# PYTHON CACHE
+# ==========================================
+
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+
+# ==========================================
+# ENVIRONMENT CONFIGURATION
+# ==========================================
+
+.env
+.env.*
+!.env.example
+
+
+# ==========================================
+# GENERATED GARAN FILES
+# ==========================================
+
+output/print/*
+output/web/*
+output/web_nested/*
+output/reports/*
+output/preview/
+
+
+# ==========================================
+# KEEP OUTPUT DIRECTORIES
+# ==========================================
+
+!output/print/.gitkeep
+!output/web/.gitkeep
+!output/web_nested/.gitkeep
+!output/reports/.gitkeep
+
+
+# ==========================================
+# TEMPORARY AND BACKUP FILES
+# ==========================================
+
+*.tmp
+*.temp
+*.bak
+~$*
+
+
+# ==========================================
+# EDITOR / OPERATING SYSTEM
+# ==========================================
+
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+
+# ==========================================
+# LOCAL DEVELOPMENT ARCHIVES
+# ==========================================
+
+GARAN_development_archive/

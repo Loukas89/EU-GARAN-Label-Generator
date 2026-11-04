@@ -1,0 +1,463 @@
+
+import argparse
+import os
+import shutil
+import sys
+import tempfile
+
+from pathlib import Path
+
+from excel_reader import (
+    DEFAULT_EXCEL_PATH,
+    ExcelReaderError,
+    read_products,
+)
+from exporter import OUTPUT_DIRECTORIES
+from label_generator import generate_product_labels
+from layout_validator import validate_label_layout
+from report_generator import (
+    GenerationReport,
+    ReportGenerationError,
+    save_generation_report,
+)
+from font_validator import (
+    FontValidationError,
+    validate_inter_installation,
+)
+
+
+# ==================================================
+# PROJECT CONFIGURATION
+# ==================================================
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+OUTPUT_DIR = BASE_DIR / "output"
+
+SVG_VARIANTS = (
+    "colour",
+    "black_white",
+    "nested",
+)
+
+
+# ==================================================
+# COMMAND LINE
+# ==================================================
+
+def parse_arguments():
+    """Read command-line arguments."""
+
+    parser = argparse.ArgumentParser(
+        description="EU GARAN SVG Label Generator"
+    )
+
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=DEFAULT_EXCEL_PATH,
+        help="Path to the product dataset.",
+    )
+
+    return parser.parse_args()
+
+
+# ==================================================
+# SAFE SVG PUBLICATION
+# ==================================================
+
+def publish_validated_files(
+    generated_files: dict,
+    backup_dir: Path,
+) -> dict:
+    """
+    Publish validated SVG files.
+
+    Prepare temporary copies in their destination
+    directories to allow atomic individual replacement.
+
+    Restore existing files when publication fails.
+    """
+
+    if set(generated_files) != set(SVG_VARIANTS):
+        raise ValueError(
+            "Generated SVG variants are incomplete."
+        )
+
+    backup_dir = Path(backup_dir)
+    backup_dir.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    destinations = {}
+    prepared_files = {}
+    backups = {}
+    published = []
+
+    try:
+        # ------------------------------------------
+        # 1. Verify and prepare all SVG files
+        # ------------------------------------------
+
+        for variant in SVG_VARIANTS:
+            source = Path(generated_files[variant])
+
+            if not source.is_file():
+                raise FileNotFoundError(
+                    f"Missing staged SVG: {source}"
+                )
+
+            destination_dir = OUTPUT_DIRECTORIES[variant]
+            destination_dir.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
+
+            destination = destination_dir / source.name
+
+            destinations[variant] = destination
+
+            # Create a temporary file on the same
+            # filesystem as the final destination.
+            with tempfile.NamedTemporaryFile(
+                prefix=".garan_publish_",
+                suffix=".svg",
+                dir=destination_dir,
+                delete=False,
+            ) as temporary_file:
+                prepared = Path(temporary_file.name)
+
+            prepared_files[variant] = prepared
+            shutil.copy2(source, prepared)
+
+            # Back up any existing version.
+            if destination.exists():
+                backup = (
+                    backup_dir
+                    / f"{variant}_{destination.name}"
+                )
+
+                shutil.copy2(destination, backup)
+                backups[variant] = backup
+
+        # ------------------------------------------
+        # 2. Publish the prepared SVG files
+        # ------------------------------------------
+
+        for variant in SVG_VARIANTS:
+            destination = destinations[variant]
+
+            os.replace(
+                prepared_files[variant],
+                destination,
+            )
+
+            published.append(variant)
+
+    except Exception as original_error:
+
+        # ------------------------------------------
+        # 3. Attempt rollback on publication error
+        # ------------------------------------------
+
+        rollback_errors = []
+
+        for variant in reversed(published):
+            destination = destinations[variant]
+
+            try:
+                if variant in backups:
+                    os.replace(
+                        backups[variant],
+                        destination,
+                    )
+                else:
+                    destination.unlink(
+                        missing_ok=True
+                    )
+
+            except OSError as rollback_error:
+                rollback_errors.append(
+                    f"{variant}: {rollback_error}"
+                )
+
+        if rollback_errors:
+            raise RuntimeError(
+                "SVG publication failed and rollback "
+                "was incomplete. Manual inspection "
+                "of output files is required. "
+                + "; ".join(rollback_errors)
+            ) from original_error
+
+        raise
+
+    finally:
+        # Delete any remaining temporary copies.
+        for temporary_file in prepared_files.values():
+            temporary_file.unlink(
+                missing_ok=True
+            )
+
+    return destinations
+
+
+# ==================================================
+# PRODUCT PROCESSING
+# ==================================================
+
+def process_product(product, report):
+    """
+    Generate, validate and publish one product.
+
+    Automated validation does not constitute
+    final EU GARAN compliance approval.
+    """
+
+    try:
+        OUTPUT_DIR.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        with tempfile.TemporaryDirectory(
+            prefix="garan_staging_",
+            dir=OUTPUT_DIR,
+        ) as staging_directory:
+
+            staging_path = Path(staging_directory)
+
+            svg_directory = staging_path / "svgs"
+            backup_directory = staging_path / "backups"
+
+            svg_directory.mkdir()
+            backup_directory.mkdir()
+
+            # --------------------------------------
+            # 1. Generate temporary SVG files
+            # --------------------------------------
+
+            generated_files = generate_product_labels(
+                product=product,
+                destination_directory=svg_directory,
+            )
+
+            if set(generated_files) != set(SVG_VARIANTS):
+                raise ValueError(
+                    "Not all GARAN variants were generated."
+                )
+
+            # --------------------------------------
+            # 2. Validate SVG layout and typography
+            # --------------------------------------
+
+            for variant in SVG_VARIANTS:
+                validate_label_layout(
+                    svg_path=generated_files[variant],
+                    variant=variant,
+                )
+
+            # --------------------------------------
+            # 3. Publish validated SVG files
+            # --------------------------------------
+
+            final_files = publish_validated_files(
+                generated_files=generated_files,
+                backup_dir=backup_directory,
+            )
+
+        # ------------------------------------------
+        # 4. Register technical success
+        # ------------------------------------------
+
+        report.add_success(
+            sku=product.sku,
+            generated_files=final_files,
+        )
+
+        print(f"[VALIDATED] {product.sku}")
+
+        return True
+
+    except Exception as exc:
+        # Record product failure and continue
+        # processing the remaining products.
+
+        report.add_error(
+            sku=product.sku,
+            message=f"{type(exc).__name__}: {exc}",
+        )
+
+        print(
+            f"[FAILED] {product.sku}: "
+            f"{type(exc).__name__}: {exc}"
+        )
+
+        return False
+
+
+# ==================================================
+# EXCEL VALIDATION ERRORS
+# ==================================================
+
+def register_excel_errors(read_result, report):
+    """Register rejected rows from the Excel dataset."""
+
+    for error in read_result.errors:
+        report.add_error(
+            sku=error.get("sku", ""),
+            message=error.get(
+                "error",
+                "Unknown validation error.",
+            ),
+            row=error.get("row"),
+        )
+
+        print(
+            f"[INVALID ROW {error.get('row')}] "
+            f"{error.get('sku', '')}: "
+            f"{error.get('error', '')}"
+        )
+
+
+# ==================================================
+# EXECUTION SUMMARY
+# ==================================================
+
+def print_summary(report, report_files):
+    """Print the final batch-generation summary."""
+
+    summary = report.summary()
+
+    print("\n" + "=" * 55)
+    print("GARAN GENERATION SUMMARY")
+    print("=" * 55)
+
+    print(f"Total:      {summary['total']}")
+    print(f"Validated:  {summary['successful']}")
+    print(f"Failed:     {summary['failed']}")
+
+    print("\nGenerated reports:")
+
+    for report_type, path in report_files.items():
+        print(
+            f"{report_type.upper()}: {path}"
+        )
+
+    print(
+        "\nIMPORTANT: VALIDATED means that the "
+        "implemented automated checks passed."
+    )
+
+    print(
+        "It does not constitute final EU compliance "
+        "or print-production approval."
+    )
+
+    print("=" * 55)
+
+
+# ==================================================
+# MAIN APPLICATION
+# ==================================================
+
+def main():
+    """Run the complete GARAN generation process."""
+
+    arguments = parse_arguments()
+
+    report = GenerationReport()
+
+    print("=" * 55)
+    print("EU GARAN SVG LABEL GENERATOR")
+    print("=" * 55)
+
+    # ----------------------------------------------
+    # 1. Verify required Inter fonts
+    # ----------------------------------------------
+
+    try:
+        validate_inter_installation()
+
+    except FontValidationError as exc:
+        print(f"[FONT ERROR] {exc}")
+        return 1
+
+    # ----------------------------------------------
+    # 2. Read product dataset
+    # ----------------------------------------------
+
+    try:
+        read_result = read_products(
+            arguments.input
+        )
+
+    except ExcelReaderError as exc:
+        print(f"[EXCEL ERROR] {exc}")
+        return 1
+
+    print(
+        f"\nProduct rows: {read_result.total_rows}"
+    )
+
+    print(
+        f"Valid rows: {len(read_result.products)}"
+    )
+
+    print(
+        f"Rejected rows: {len(read_result.errors)}"
+    )
+
+    # ----------------------------------------------
+    # 3. Register invalid dataset rows
+    # ----------------------------------------------
+
+    register_excel_errors(
+        read_result,
+        report,
+    )
+
+    # ----------------------------------------------
+    # 4. Process valid products
+    # ----------------------------------------------
+
+    for product in read_result.products:
+        process_product(
+            product,
+            report,
+        )
+
+    # ----------------------------------------------
+    # 5. Generate execution reports
+    # ----------------------------------------------
+
+    try:
+        report_files = save_generation_report(
+            report
+        )
+
+    except ReportGenerationError as exc:
+        print(f"[REPORT ERROR] {exc}")
+        return 1
+
+    # ----------------------------------------------
+    # 6. Display final summary
+    # ----------------------------------------------
+
+    print_summary(
+        report,
+        report_files,
+    )
+
+    summary = report.summary()
+
+    if summary["total"] == 0:
+        return 1
+
+    if summary["failed"] > 0:
+        return 2
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
