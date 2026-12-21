@@ -508,6 +508,10 @@ def _check_typography(
 # RENDERED FONT FACE VALIDATION
 # ==================================================
 
+class YearFaceError(LayoutValidationError):
+    """Chromium selected the wrong static Inter face for the years."""
+
+
 def _validate_font_faces(
     faces,
     field_name: str,
@@ -552,7 +556,8 @@ def _validate_font_faces(
         expected = "extrabold" if field_name == "XX" else "regular"
         face_name = ps.replace("-", "").replace(" ", "")
         if face_name not in {"inter", "intervariable", "intervar", "inter" + expected}:
-            raise LayoutValidationError(f"{field_name}: unexpected Inter face {face!r}")
+            error = YearFaceError if field_name == "XX" else LayoutValidationError
+            raise error(f"{field_name}: unexpected Inter face {face!r}")
         if any(style in names for style in ("italic", "oblique")):
             raise LayoutValidationError(f"{field_name}: unexpected italic face")
 
@@ -639,6 +644,26 @@ def _verify_rendered_fonts(
 # MEASURE FIELDS
 # ==================================================
 
+def _resolve_year_face(page):
+    """Bind the template's PostScript name in Chromium only, without editing SVG."""
+    return page.evaluate("""
+        async () => {
+            const face = new FontFace("Inter-ExtraBold",
+                'local("Inter-ExtraBold"), local("Inter ExtraBold")',
+                {weight: "800"});
+            try {
+                await face.load();
+            } catch {
+                return false;
+            }
+            document.fonts.add(face);
+            document.documentElement.getBoundingClientRect();
+            await document.fonts.ready;
+            return true;
+        }
+    """)
+
+
 def _measure(
     page,
     indices,
@@ -648,10 +673,20 @@ def _measure(
         "async () => { await document.fonts.ready; }"
     )
 
-    _verify_rendered_fonts(
-        page,
-        indices,
-    )
+    try:
+        _verify_rendered_fonts(page, indices)
+    except YearFaceError as exc:
+        # Some systems resolve the template's 700 CSS fallback to static Bold.
+        if not _resolve_year_face(page):
+            raise LayoutValidationError(
+                "Install the static Inter ExtraBold face and restart Chromium. "
+                f"Original error: {exc}"
+            ) from exc
+        _verify_rendered_fonts(page, indices)
+        if not getattr(page, "_garan_face_warning", False):
+            print("[FONT NOTICE] Using local Inter ExtraBold for validation. "
+                  "Standalone SVG viewers may substitute Bold. Check final output.")
+            page._garan_face_warning = True
 
     values = []
 

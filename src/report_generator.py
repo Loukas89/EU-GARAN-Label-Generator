@@ -42,13 +42,18 @@ class GenerationReport:
         sku: str,
         generated_files: dict,
         row: Optional[int] = None,
+        face_binding: bool = False,
     ):
         self.products.append(
             ProductReport(
                 row=row,
                 sku=sku,
                 status="SUCCESS",
-                message="SVG labels generated successfully",
+                message=(
+                    "Validated using local Inter ExtraBold binding. Check standalone SVG "
+                    "rendering for Bold substitution before distribution."
+                    if face_binding else "SVG labels generated successfully"
+                ),
                 generated_files={
                     key: str(value)
                     for key, value in generated_files.items()

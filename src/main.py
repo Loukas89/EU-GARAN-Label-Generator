@@ -254,6 +254,7 @@ def process_product(product, report, page, print_pdf=False):
             # 2. Validate SVG layout and typography
             # --------------------------------------
 
+            page._garan_face_warning = False
             for variant in SVG_VARIANTS:
                 validate_label_layout(
                     svg_path=generated_files[variant],
@@ -282,6 +283,7 @@ def process_product(product, report, page, print_pdf=False):
         report.add_success(
             sku=product.sku,
             generated_files=final_files,
+            face_binding=page._garan_face_warning,
         )
 
         print(f"[VALIDATED] {product.sku}")

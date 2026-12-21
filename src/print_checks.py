@@ -6,9 +6,12 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from xml.etree import ElementTree as ET
+
 from PIL import Image
 import zxingcpp
 from exporter import validate_svg_file
+from font_validator import get_font_files
 
 QR_URL = "https://europa.eu/youreurope/commercial-guarantee-durability"
 PAGE_MM = (95, 100)
@@ -73,6 +76,25 @@ def verify_pdf(path):
         verify_qr(Image.frombytes("L", (pixels.width, pixels.height), pixels.samples))
 
 
+def _proof_environment(folder):
+    """Resolve the template's exact family alias only inside the Inkscape child."""
+    config = ET.Element("fontconfig")
+    directories = {path.parent.resolve() for path in get_font_files()}
+    for directory in sorted(directories):
+        ET.SubElement(config, "dir").text = directory.as_posix()
+    ET.SubElement(config, "cachedir").text = (folder / "cache").as_posix()
+    rule = ET.SubElement(config, "match", target="pattern")
+    test = ET.SubElement(rule, "test", name="family", compare="eq")
+    ET.SubElement(test, "string").text = "Inter-ExtraBold"
+    family = ET.SubElement(rule, "edit", name="family", mode="assign")
+    ET.SubElement(family, "string").text = "Inter"
+    weight = ET.SubElement(rule, "edit", name="weight", mode="assign")
+    ET.SubElement(weight, "const").text = "extrabold"
+    path = folder / "fonts.conf"
+    ET.ElementTree(config).write(path, encoding="utf-8", xml_declaration=True)
+    return dict(os.environ, FONTCONFIG_FILE=str(path))
+
+
 def export_print_proof(source: Path) -> Path:
     """Use only the staged monochrome label. Never edit a published SVG."""
     pdf = source.with_suffix(".pdf")
@@ -87,7 +109,7 @@ def export_print_proof(source: Path) -> Path:
         subprocess.run(
             [os.environ.get("GARAN_INKSCAPE", "inkscape"), str(sized.resolve()),
              "--export-area-page", f"--export-filename={proof.resolve()}"],
-            check=True, timeout=60,
+            check=True, timeout=60, env=_proof_environment(Path(tmp).resolve()),
         )
         verify_pdf(proof)
         os.replace(proof, pdf)

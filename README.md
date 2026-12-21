@@ -461,6 +461,10 @@ The normal command still publishes three SVGs. Both full labels undergo a QR che
 
 The PDF is a size proof. It does not certify CMYK, the outlined translations' type size or physical scannability. For a paper test, print at actual size (100%) with fitting disabled, measure the page and scan the QR on a phone. Keep the nested SVG for digital use only.
 
+### Inter Bold substitution
+
+If Chromium selects Inter Bold for the years, validation retries with the installed static Inter ExtraBold face registered under the template family name for that document only. The same font and geometry checks run again. A missing or incorrect face still fails. A successful retry prints [FONT NOTICE] and records the condition in both reports. The SVG files remain unchanged by the retry. Check the recipient viewer before sharing because it may still choose Bold. Inkscape gets a temporary process-local Fontconfig mapping for the proof, and the PDF font check remains mandatory. No system font settings change.
+
 ### Processing Workflow
 
 The application:
