@@ -103,8 +103,8 @@ class TestLabels(unittest.TestCase):
         with self.assertRaises(layout.LayoutValidationError):
             layout._check_structure(tree, changed, "colour", idx, "15")
 
-    def test_sku_filenames(self):
-        files = gen.generate_product_labels(replace(PRODUCT, sku="0048-01020"), self.folder)
+    def test_code_filenames(self):
+        files = gen.generate_product_labels(replace(PRODUCT, code="0048-01020"), self.folder)
         self.assertEqual({p.name for p in files.values()}, {
             "0048-01020_GARAN_PRINT.svg", "0048-01020_GARAN_WEB.svg",
             "0048-01020_GARAN_NESTED.svg",

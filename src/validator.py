@@ -10,7 +10,7 @@ class ProductValidationError(ValueError):
 
 @dataclass(frozen=True)
 class Product:
-    sku: str
+    code: str
     brand: str
     model_identifier: str
     warranty_years: str
@@ -108,21 +108,21 @@ def validate_product(product: Product) -> Product:
             "Expected a Product object."
         )
 
-    sku = validate_xml_text(product.sku, "SKU")
+    code = validate_xml_text(product.code, "Code")
     brand = validate_xml_text(product.brand, "Brand")
     model = validate_xml_text(
         product.model_identifier,
         "Model identifier",
     )
 
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", sku):
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", code):
         raise ProductValidationError(
-            "SKU contains unsupported filename characters."
+            "Code contains unsupported filename characters."
         )
 
-    if sku in (".", ".."):
+    if code in (".", ".."):
         raise ProductValidationError(
-            "SKU cannot be a directory reference."
+            "Code cannot be a directory reference."
         )
 
     years = normalize_warranty_years(
@@ -145,7 +145,7 @@ def validate_product(product: Product) -> Product:
         )
 
     return Product(
-        sku=sku,
+        code=code,
         brand=brand,
         model_identifier=model,
         warranty_years=years,

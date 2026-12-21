@@ -24,7 +24,7 @@ DEFAULT_EXCEL_PATH = (
 SHEET_NAME = "Products"
 
 REQUIRED_COLUMNS = (
-    "SKU",
+    "Code",
     "Brand",
     "Model Identifier",
     "Warranty Years",
@@ -124,6 +124,8 @@ def get_column_mapping(worksheet) -> dict:
     for index, value in enumerate(header_values):
         heading = cell_to_text(value)
 
+        if heading == "SKU":  # Compatibility with older workbooks only
+            heading = "Code"
         if heading:
             if heading in mapping:
                 raise ExcelReaderError(
@@ -157,7 +159,7 @@ def read_products(
     """
     Read and validate GARAN product records.
 
-    Duplicate SKU detection is performed before
+    Duplicate Code detection is performed before
     product validation, including invalid rows.
     """
 
@@ -169,7 +171,7 @@ def read_products(
         )
 
     result = ExcelReadResult()
-    seen_skus = {}
+    seen_codes = {}
 
     try:
         workbook = load_workbook(
@@ -219,8 +221,8 @@ def read_products(
 
                 return row[index]
 
-            sku = cell_to_text(
-                get_value("SKU")
+            code = cell_to_text(
+                get_value("Code")
             )
 
             try:
@@ -228,24 +230,24 @@ def read_products(
                 # 1. Detect duplicates
                 # ----------------------------------
 
-                if sku:
-                    normalized_sku = sku.casefold()
+                if code:
+                    normalized_code = code.casefold()
 
-                    if normalized_sku in seen_skus:
+                    if normalized_code in seen_codes:
                         raise ValueError(
-                            f"Duplicate SKU '{sku}'. "
+                            f"Duplicate Code '{code}'. "
                             "First occurrence at row "
-                            f"{seen_skus[normalized_sku]}."
+                            f"{seen_codes[normalized_code]}."
                         )
 
-                    seen_skus[normalized_sku] = row_number
+                    seen_codes[normalized_code] = row_number
 
                 # ----------------------------------
                 # 2. Parse product information
                 # ----------------------------------
 
                 product = Product(
-                    sku=sku,
+                    code=code,
                     brand=cell_to_text(
                         get_value("Brand")
                     ),
@@ -290,7 +292,10 @@ def read_products(
                 result.errors.append(
                     {
                         "row": row_number,
-                        "sku": sku,
+                        "code": code,
+                        "brand": cell_to_text(get_value("Brand")),
+                        "model": cell_to_text(get_value("Model Identifier")),
+                        "years": cell_to_text(get_value("Warranty Years")),
                         "error": str(exc),
                     }
                 )

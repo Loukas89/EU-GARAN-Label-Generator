@@ -5,7 +5,7 @@
 
 A Python-based application for generating EU GARAN commercial durability guarantee labels from Excel datasets.
 
-The tool automates SVG template modification, performs browser-based typography and layout validation, and produces structured CSV and JSON processing reports.
+The tool automates SVG template modification, performs browser-based typography and layout validation, and produces structured Excel processing reports.
 
 Built to reduce repetitive manual editing, improve consistency and provide technical verification throughout the label-generation workflow.
 
@@ -118,7 +118,7 @@ Checks include:
 
 ### Processing Reports
 
-Generates CSV and JSON reports containing validation and processing outcomes.
+Each run creates one filterable Excel report with totals and seven columns: Code, Brand, Model, Warranty Years, Status, Failure Reason and Date. Failed input rows retain their submitted values. Reports contain no hyperlinks.
 
 ---
 
@@ -140,7 +140,7 @@ These older examples use fictional data and predate the calendar alignment chang
 
 | Field | Value |
 |---|---|
-| SKU | DEMO-001 |
+| Code | DEMO-001 |
 | Brand | Example Brand |
 | Model Identifier | MODEL-001 |
 | Warranty Duration | 3 years |
@@ -188,7 +188,7 @@ The `main.py` module coordinates the application workflow.
                   +--------+--------+
                   |                 |
                   v                 v
-              SVG Export       CSV/JSON Reports
+              SVG Export       Excel Reports
               exporter.py      report_generator.py
 ```
 
@@ -206,7 +206,7 @@ This diagram represents the logical processing stages. The actual orchestration 
 | `layout_validator.py` | Template integrity and geometry validation |
 | `font_validator.py` | Font availability and typography checks |
 | `exporter.py` | SVG file export |
-| `report_generator.py` | CSV and JSON report generation |
+| `report_generator.py` | Excel report generation |
 
 ### Separation of Responsibilities
 
@@ -412,7 +412,7 @@ dataset/products.xlsx
 
 | Column | Field | Description |
 |---|---|---|
-| A | SKU | Unique product identifier |
+| A | Code | Unique product identifier (store as text to preserve leading zeros) |
 | B | Brand | Producer brand or trademark |
 | C | Model Identifier | Product model identifier |
 | D | Warranty Years | Warranty duration |
@@ -422,7 +422,7 @@ dataset/products.xlsx
 
 ### Example Dataset
 
-| SKU | Brand | Model Identifier | Warranty Years | Producer Guarantee Confirmed | Entire Product Covered | No Additional Cost |
+| Code | Brand | Model Identifier | Warranty Years | Producer Guarantee Confirmed | Entire Product Covered | No Additional Cost |
 |---|---|---|---|---|---|---|
 | DEMO-001 | Example Brand | MODEL-001 | 3 | YES | YES | YES |
 | DEMO-002 | Example Brand | MODEL-002 | 5 | YES | YES | YES |
@@ -450,6 +450,8 @@ Run the application from the project root:
 python src/main.py
 ```
 
+The bundled demo and older workbooks with the legacy `SKU` header still load. Use only one identifier column. Python callers should use `Product(code=...)` and `product.code`. Existing file names are unchanged.
+
 ### Year alignment
 
 By default, the CLI aligns the rightmost painted year digit on both full labels about 2 mm left of the calendar at 95 mm label width. Nested uses a gap of 9 SVG units in its 368.5-unit viewBox. These targets are visual estimates based on printed pages 27, 29 and 36 of the Commission guidelines. The guide cautions against changing alignment and supplies no exact gaps. Confirm the interpretation before production. To retain the exact placeholder position use:
@@ -466,15 +468,15 @@ Install Inkscape. Windows checks standard Program Files and per-user installatio
 python src/main.py --print-pdf
 ```
 
-The normal command still publishes three SVGs. Both full labels undergo a QR check at a simulated 95 × 100 mm using one Chromium session per batch. The optional command adds one single-page CMYK PDF under output/print. It sizes a temporary copy and checks the exported page, editable font faces and sizes, QR destination and minimum detected side length. A failure prevents new files for this SKU from being published. Prior files can remain on disk. Use only files listed in the latest successful report.
+The normal command still publishes three SVGs. Both full labels undergo a QR check at a simulated 95 × 100 mm using one Chromium session per batch. The optional command adds one single-page CMYK PDF under output/print. It sizes a temporary copy and checks the exported page, editable font faces and sizes, QR destination and minimum detected side length. A failure prevents new files for this Code from being published. Prior files can remain on disk. Check the latest run status for each product before sharing files.
 
-Use `<SKU>_GARAN_PRINT_CMYK.pdf` for the monochrome print handoff. The RGB proof is validated in temporary staging and removed when staging closes. Reports list published files only. Older filenames remain on disk. Update any website links or import scripts using the previous names. Refresh dependencies with `python -m pip install -r requirements.txt` before using this option.
+Use `<Code>_GARAN_PRINT_CMYK.pdf` for the monochrome print handoff. The RGB proof is validated in temporary staging and removed when staging closes. Reports contain no file links. Older filenames remain on disk. Update any website links or import scripts using the previous names. Refresh dependencies with `python -m pip install -r requirements.txt` before using this option.
 
 The converter maps only the known monochrome template inks to DeviceCMYK paper white and pure process black (0/0/0/100), including the QR forms. It reopens the result and repeats the dimension, text and QR checks. Unexpected colours or unsupported graphics abort publication. SVG files are unaffected. This is a K-only vector PDF without an ICC output intent or PDF/X claim. Check any specific press profile with the printer. The checks cannot establish the nominal type size of outlined translations or physical scannability. For a paper test, print at actual size (100%) with fitting disabled, measure the page and scan the QR on a phone. Keep the nested SVG for digital use only.
 
 ### Inter Bold substitution
 
-If Chromium selects Inter Bold for the years, validation retries with the installed static Inter ExtraBold face registered under the template family name for that document only. The same font and geometry checks run again. A missing or incorrect face still fails. A successful retry prints [FONT NOTICE] and records the condition in both reports. The SVG files remain unchanged by the retry. Check the recipient viewer before sharing because it may still choose Bold. Inkscape gets a temporary process-local Fontconfig mapping for the proof, and the PDF font check remains mandatory. No system font settings change.
+If Chromium selects Inter Bold for the years, validation retries with the installed static Inter ExtraBold face registered under the template family name for that document only. The same font and geometry checks run again. A missing or incorrect face still fails. A successful retry prints [FONT NOTICE] and records the condition in the Excel status comment. The SVG files remain unchanged by the retry. Check the recipient viewer before sharing because it may still choose Bold. Inkscape gets a temporary process-local Fontconfig mapping for the proof, and the PDF font check remains mandatory. No system font settings change.
 
 ### Processing Workflow
 
@@ -487,7 +489,7 @@ The application:
 5. Generates the SVG variants.
 6. Validates layout and typography.
 7. Exports generated files.
-8. Produces CSV and JSON reports.
+8. Produces Excel reports.
 
 ### Example Execution
 
@@ -519,10 +521,10 @@ The generator organizes output into four directories:
 
 | Directory | Description |
 |---|---|
-| `output/print/` | `<SKU>_GARAN_PRINT.svg` and optional `<SKU>_GARAN_PRINT_CMYK.pdf` |
-| `output/web/` | `<SKU>_GARAN_WEB.svg` |
-| `output/web_nested/` | `<SKU>_GARAN_NESTED.svg` |
-| `output/reports/` | CSV and JSON processing reports |
+| `output/print/` | `<Code>_GARAN_PRINT.svg` and optional `<Code>_GARAN_PRINT_CMYK.pdf` |
+| `output/web/` | `<Code>_GARAN_WEB.svg` |
+| `output/web_nested/` | `<Code>_GARAN_NESTED.svg` |
+| `output/reports/` | Excel processing reports |
 
 Generated output files are excluded from Git version control.
 
@@ -720,8 +722,7 @@ The successful execution confirmed:
 - Product data validation
 - SVG variant generation
 - Implemented layout checks
-- CSV report generation
-- JSON report generation
+- Excel report generation
 
 Observed result:
 
@@ -900,7 +901,7 @@ Features:
 - Product eligibility input checks
 - SVG structural and typography verification
 - Chromium-based geometry and rendered font inspection
-- CSV and JSON reporting
+- Excel reporting
 - Automated unit and integration testing during development
 - Demonstration SVG output examples
 
