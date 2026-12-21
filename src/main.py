@@ -16,7 +16,8 @@ from exporter import OUTPUT_DIRECTORIES
 from label_generator import generate_product_labels
 from layout_validator import validate_label_layout, validation_page
 from cmyk import export_cmyk
-from print_checks import check_browser_qr, export_print_proof
+from print_checks import render_full_label, verify_qr, export_print_proof
+from year_alignment import align_staged_years, verify_gap
 from report_generator import (
     GenerationReport,
     ReportGenerationError,
@@ -62,6 +63,8 @@ def parse_arguments():
 
     parser.add_argument("--print-pdf", action="store_true",
                         help="Also generate a 95 x 100 mm monochrome proof and K-only CMYK PDF using Inkscape.")
+    parser.add_argument("--template-position", action="store_true",
+                        help="Keep the original XX position instead of aligning to the calendar.")
     return parser.parse_args()
 
 
@@ -210,7 +213,19 @@ def publish_validated_files(
 # PRODUCT PROCESSING
 # ==================================================
 
-def process_product(product, report, page, print_pdf=False):
+def prepare_full_label(path, variant, page, aligned):
+    """The first pass uses the unchanged template anchors and checks bounds."""
+    validate_label_layout(path, variant, page=page)
+    image = render_full_label(page)
+    if aligned:
+        year_x = align_staged_years(path, variant, image)
+        validate_label_layout(path, variant, page=page, year_x=year_x)
+        image = render_full_label(page)
+        verify_gap(image, variant)
+    verify_qr(image)
+
+
+def process_product(product, report, page, print_pdf=False, aligned=True):
     """
     Generate, validate and publish one product.
 
@@ -256,18 +271,15 @@ def process_product(product, report, page, print_pdf=False):
             # --------------------------------------
 
             page._garan_face_warning = False
-            for variant in SVG_VARIANTS:
-                validate_label_layout(
-                    svg_path=generated_files[variant],
-                    variant=variant,
-                    page=page,
-                )
-                if variant != "nested":
-                    check_browser_qr(page)
+            for variant in ("colour", "black_white"):
+                prepare_full_label(generated_files[variant], variant, page, aligned)
+            validate_label_layout(generated_files["nested"], "nested", page=page)
 
             if print_pdf:
-                generated_files["proof"] = export_print_proof(generated_files["black_white"])
-                generated_files["cmyk"] = export_cmyk(generated_files["proof"])
+                generated_files["proof"] = export_print_proof(
+                    generated_files["black_white"], aligned=aligned
+                )
+                generated_files["cmyk"] = export_cmyk(generated_files["proof"], aligned=aligned)
 
             # --------------------------------------
             # 3. Publish validated SVG files
@@ -439,7 +451,8 @@ def main():
     if read_result.products:
         with validation_page() as page:
             for product in read_result.products:
-                process_product(product, report, page, arguments.print_pdf)
+                process_product(product, report, page, arguments.print_pdf,
+                                aligned=not arguments.template_position)
 
     # ----------------------------------------------
     # 5. Generate execution reports

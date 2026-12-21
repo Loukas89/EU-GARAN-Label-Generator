@@ -124,7 +124,7 @@ Generates CSV and JSON reports containing validation and processing outcomes.
 
 ## 3. Example Output
 
-These older examples use fictional data and predate the change to fixed anchors. Regenerate the demo workbook for the current placement.
+These older examples use fictional data and predate the calendar alignment change. Regenerate the demo workbook for the current placement.
 
 ### Colour and Black & White Labels
 
@@ -450,6 +450,14 @@ Run the application from the project root:
 python src/main.py
 ```
 
+### Year alignment
+
+By default, the CLI aligns the rightmost painted year digit on both full labels about 2 mm left of the calendar at 95 mm label width. The nested label is unchanged. The distance is a project estimate from the illustrated examples on printed pages 27 and 29 of the Commission guidelines. The guide cautions against changing alignment and does not specify a 2 mm gap. Confirm the interpretation before production. To retain the exact placeholder position use:
+
+```powershell
+python src/main.py --template-position --print-pdf
+```
+
 ### Optional monochrome print PDF and proof
 
 Install Inkscape. Windows checks standard Program Files and per-user installation folders automatically, then PATH. Set GARAN_INKSCAPE to the full executable path to override discovery. Then run
@@ -550,7 +558,7 @@ Source-level typography validation and browser-rendered font verification are co
 
 ### Challenge 2: Preserving template positions
 
-Only the original text anchors are supported. The generator replaces placeholder text without moving or resizing it. The validator rejects transform changes and text outside its configured region. The source checksums pin the repository templates after CRLF normalization. Review any new template version before updating those checksums.
+Low-level generation retains the original anchors. After the initial geometry check, the CLI measures the year ink on a Chromium render and adjusts only the horizontal position of the years tspan in each staged full SVG. It validates the exact offset and checks the rendered gap again in Chromium and both PDFs. The 0.35 mm tolerance is an internal rendering tolerance. Vertical positions, transforms and font settings remain locked. Out-of-bounds text fails validation. The source checksums pin the repository templates after CRLF normalization. Review any new template version before updating those checksums.
 
 ### Challenge 3: SVG Template Integrity
 
@@ -785,7 +793,7 @@ The generator is designed to retain:
 
 Only designated editable text elements are modified.
 
-The years retain the original XX position on every variant.
+The nested label retains the XX position. Full labels use calendar alignment unless --template-position is set.
 
 ---
 

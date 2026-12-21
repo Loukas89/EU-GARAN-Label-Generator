@@ -12,7 +12,9 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import label_generator as gen
 import layout_validator as layout
-from print_checks import verify_qr, verify_pdf, check_browser_qr, export_print_proof
+from print_checks import verify_qr, verify_pdf, export_print_proof
+from main import prepare_full_label
+from year_alignment import verify_gap
 from validator import Product
 
 PRODUCT = Product("DEMO-001", "Example Brand", "MODEL-001", "3", True, True, True)
@@ -86,6 +88,25 @@ class TestLabels(unittest.TestCase):
             with self.assertRaisesRegex(layout.LayoutValidationError, "static Inter ExtraBold"):
                 layout._measure(unittest.mock.Mock(), {"XX": 0})
 
+    def test_year_offset_cannot_move_other_fields(self):
+        tree = gen.load_template("colour")
+        changed = deepcopy(tree)
+        fields = gen.locate_editable_fields(changed, "colour")
+        fields["XX"][0].set("x", "15")
+        idx = layout._field_indices(tree, "colour")
+        layout._check_structure(tree, changed, "colour", idx, "15")
+        with self.assertRaises(layout.LayoutValidationError):
+            layout._check_structure(tree, changed, "colour", idx, "14")
+        fields["XX"][0].set("y", "2")
+        with self.assertRaises(layout.LayoutValidationError):
+            layout._check_structure(tree, changed, "colour", idx, "15")
+
+    def test_wrong_gap_rejected(self):
+        image = Image.new("L", (1140, 1200), 255)
+        image.paste(0, (50, 400, 200, 520))
+        with self.assertRaisesRegex(ValueError, "calendar gap"):
+            verify_gap(image, "black_white")
+
     def test_missing_qr_rejected(self):
         with self.assertRaises(ValueError):
             verify_qr(Image.new("L", (950, 1000), 255))
@@ -97,16 +118,17 @@ class TestLabels(unittest.TestCase):
                 product = replace(PRODUCT, warranty_years=years)
                 files = gen.generate_product_labels(product, self.folder)
                 for key, path in files.items():
-                    layout.validate_label_layout(path, key, page=page)
-                    if key != "nested":
-                        check_browser_qr(page)
+                    if key == "nested":
+                        layout.validate_label_layout(path, key, page=page)
+                    else:
+                        prepare_full_label(path, key, page, aligned=True)
                 source = files["black_white"]
                 before = source.read_bytes()
                 from cmyk import export_cmyk
-                proof = export_print_proof(source)
+                proof = export_print_proof(source, aligned=True)
                 verify_pdf(proof)
                 original = proof.read_bytes()
-                verify_pdf(export_cmyk(proof))
+                verify_pdf(export_cmyk(proof, aligned=True), aligned=True)
                 self.assertEqual(original, proof.read_bytes())
                 self.assertEqual(before, source.read_bytes())
             bad = replace(PRODUCT, model_identifier="W" * 40)
