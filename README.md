@@ -451,7 +451,7 @@ python src/main.py
 
 ### Optional monochrome PDF proof
 
-Install Inkscape and add its executable to PATH or set GARAN_INKSCAPE to the full executable path. Then run
+Install Inkscape. Windows checks standard Program Files and per-user installation folders automatically, then PATH. Set GARAN_INKSCAPE to the full executable path to override discovery. Then run
 
 ```powershell
 python src/main.py --print-pdf
@@ -460,6 +460,10 @@ python src/main.py --print-pdf
 The normal command still publishes three SVGs. Both full labels undergo a QR check at a simulated 95 × 100 mm using one Chromium session per batch. Only the optional command adds a single-page PDF under output/print. It sizes a temporary copy and checks the exported page, editable font faces and sizes, QR destination and minimum detected side length. A failure prevents new files for this SKU from being published. Prior files can remain on disk. Use only files listed in the latest successful report.
 
 The PDF is a size proof. It does not certify CMYK, the outlined translations' type size or physical scannability. For a paper test, print at actual size (100%) with fitting disabled, measure the page and scan the QR on a phone. Keep the nested SVG for digital use only.
+
+### Inter Bold substitution
+
+If Chromium selects Inter Bold for the years, validation retries with the installed static Inter ExtraBold face registered under the template family name for that document only. The same font and geometry checks run again. A missing or incorrect face still fails. A successful retry prints [FONT NOTICE] and records the condition in both reports. The SVG files remain unchanged by the retry. Check the recipient viewer before sharing because it may still choose Bold. Inkscape gets a temporary process-local Fontconfig mapping for the proof, and the PDF font check remains mandatory. No system font settings change.
 
 ### Processing Workflow
 

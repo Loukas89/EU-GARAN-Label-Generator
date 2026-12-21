@@ -70,6 +70,22 @@ class TestLabels(unittest.TestCase):
             with self.assertRaises(layout.LayoutValidationError):
                 layout._validate_font_faces([{"familyName": "Inter", "postScriptName": "Inter-Bold"}], name)
 
+    def test_year_face_retry_is_strict(self):
+        page = unittest.mock.Mock()
+        wrong = layout.YearFaceError("Inter-Bold")
+        with patch.object(layout, "_resolve_year_face", return_value=True), \
+                patch.object(layout, "_verify_rendered_fonts", side_effect=wrong) as check:
+            with self.assertRaises(layout.YearFaceError):
+                layout._measure(page, {"XX": 0})
+            self.assertEqual(check.call_count, 2)
+
+    def test_no_local_extrabold_fails(self):
+        with patch.object(layout, "_resolve_year_face", return_value=False), \
+                patch.object(layout, "_verify_rendered_fonts",
+                             side_effect=layout.YearFaceError("Inter-Bold")):
+            with self.assertRaisesRegex(layout.LayoutValidationError, "static Inter ExtraBold"):
+                layout._measure(unittest.mock.Mock(), {"XX": 0})
+
     def test_missing_qr_rejected(self):
         with self.assertRaises(ValueError):
             verify_qr(Image.new("L", (950, 1000), 255))
