@@ -297,14 +297,17 @@ def process_product(product, report, page, print_pdf=False, aligned=True):
         # ------------------------------------------
 
         report.add_success(
-            sku=product.sku,
+            code=product.code,
+            brand=product.brand,
+            model=product.model_identifier,
+            years=product.warranty_years,
             generated_files=final_files,
             face_binding=page._garan_face_warning,
         )
 
         if print_pdf:
             print(f"[CMYK] {final_files['cmyk']}")
-        print(f"[VALIDATED] {product.sku}")
+        print(f"[VALIDATED] {product.code}")
 
         return True
 
@@ -313,12 +316,15 @@ def process_product(product, report, page, print_pdf=False, aligned=True):
         # processing the remaining products.
 
         report.add_error(
-            sku=product.sku,
+            code=product.code,
+            brand=product.brand,
+            model=product.model_identifier,
+            years=product.warranty_years,
             message=f"{type(exc).__name__}: {exc}",
         )
 
         print(
-            f"[FAILED] {product.sku}: "
+            f"[FAILED] {product.code}: "
             f"{type(exc).__name__}: {exc}"
         )
 
@@ -334,7 +340,10 @@ def register_excel_errors(read_result, report):
 
     for error in read_result.errors:
         report.add_error(
-            sku=error.get("sku", ""),
+            code=error.get("code", ""),
+            brand=error.get("brand", ""),
+            model=error.get("model", ""),
+            years=error.get("years", ""),
             message=error.get(
                 "error",
                 "Unknown validation error.",
@@ -344,7 +353,7 @@ def register_excel_errors(read_result, report):
 
         print(
             f"[INVALID ROW {error.get('row')}] "
-            f"{error.get('sku', '')}: "
+            f"{error.get('code', '')}: "
             f"{error.get('error', '')}"
         )
 
@@ -366,7 +375,7 @@ def print_summary(report, report_files):
     print(f"Validated:  {summary['successful']}")
     print(f"Failed:     {summary['failed']}")
 
-    print("\nGenerated reports:")
+    print("\nGenerated report:")
 
     for report_type, path in report_files.items():
         print(

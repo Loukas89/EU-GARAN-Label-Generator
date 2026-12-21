@@ -1,6 +1,11 @@
 
-import csv
-import json
+from tempfile import NamedTemporaryFile
+
+from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.comments import Comment
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -20,9 +25,13 @@ class ProductReport:
     """Result of processing one product."""
 
     row: Optional[int]
-    sku: str
+    code: str
+    brand: str
+    model: str
+    years: str
     status: str
     message: str
+    date: datetime = field(default_factory=datetime.now)
     generated_files: dict = field(default_factory=dict)
 
 
@@ -39,7 +48,10 @@ class GenerationReport:
 
     def add_success(
         self,
-        sku: str,
+        code: str,
+        brand: str,
+        model: str,
+        years: str,
         generated_files: dict,
         row: Optional[int] = None,
         face_binding: bool = False,
@@ -47,7 +59,10 @@ class GenerationReport:
         self.products.append(
             ProductReport(
                 row=row,
-                sku=sku,
+                code=code,
+                brand=brand,
+                model=model,
+                years=years,
                 status="SUCCESS",
                 message=(
                     "Validated using local Inter ExtraBold binding. Check standalone SVG "
@@ -63,14 +78,20 @@ class GenerationReport:
 
     def add_error(
         self,
-        sku: str,
+        code: str,
+        brand: str,
+        model: str,
+        years: str,
         message: str,
         row: Optional[int] = None,
     ):
         self.products.append(
             ProductReport(
                 row=row,
-                sku=sku,
+                code=code,
+                brand=brand,
+                model=model,
+                years=years,
                 status="FAILED",
                 message=str(message),
             )
@@ -94,126 +115,77 @@ class GenerationReport:
         }
 
 
-def save_csv_report(
-    report: GenerationReport,
-    destination: Path,
-):
-    """Save product-level results as a CSV file."""
-
-    with destination.open(
-        "w",
-        newline="",
-        encoding="utf-8-sig",
-    ) as file:
-
-        writer = csv.DictWriter(
-            file,
-            fieldnames=[
-                "Excel Row",
-                "SKU",
-                "Status",
-                "Message",
-                "Colour SVG",
-                "Black White SVG",
-                "Nested SVG",
-                "CMYK PDF",
-            ],
-        )
-
-        writer.writeheader()
-
-        for item in report.products:
-            writer.writerow({
-                "Excel Row": item.row,
-                "SKU": item.sku,
-                "Status": item.status,
-                "Message": item.message,
-                "Colour SVG": item.generated_files.get(
-                    "colour", ""
-                ),
-                "Black White SVG": item.generated_files.get(
-                    "black_white", ""
-                ),
-                "CMYK PDF": item.generated_files.get("cmyk", ""),
-                "Nested SVG": item.generated_files.get(
-                    "nested", ""
-                ),
-            })
-
-    return destination
+HEADERS = ("Code", "Brand", "Model", "Warranty Years", "Status", "Failure Reason", "Date")
 
 
-def save_json_report(
-    report: GenerationReport,
-    destination: Path,
-):
-    """Save machine-readable generation results."""
+def build_workbook(report):
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "GARAN"
+    sheet.sheet_view.showGridLines = False
+    sheet.freeze_panes = "B5"
+    sheet.merge_cells("A1:G1")
+    sheet["A1"] = "GARAN  |  Generation report"
+    totals = report.summary()
+    sheet.append(["Total", totals["total"], "Success", totals["successful"],
+                  "Failed", totals["failed"]])
+    sheet.append([])
+    sheet.append(HEADERS)
+    for col, width in enumerate((22, 24, 26, 19, 16, 62, 24), 1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
+    for row in (1, 2, 4):
+        sheet.row_dimensions[row].height = 26
+        for cell in sheet[row]:
+            cell.fill = PatternFill("solid", fgColor="E2EEF5" if row == 2 else "163854")
+            cell.font = Font(bold=True, color="163854" if row == 2 else "FFFFFF")
+            cell.alignment = Alignment(vertical="center")
 
-    data = {
-        "started_at": report.started_at.isoformat(),
-        "summary": report.summary(),
-        "products": [
-            {
-                "row": item.row,
-                "sku": item.sku,
-                "status": item.status,
-                "message": item.message,
-                "generated_files": item.generated_files,
-            }
-            for item in report.products
-        ],
-    }
+    for index, item in enumerate(report.products, 5):
+        failed = item.status == "FAILED"
+        reason = item.message if failed else ""
+        if item.row is not None and failed:
+            reason = f"Row {item.row}: {reason}"
+        values = (item.code, item.brand, item.model, item.years, item.status, reason, item.date)
+        for col, value in enumerate(values, 1):
+            cell = sheet.cell(index, col)
+            if isinstance(value, str):
+                # Write imported values and error messages as literal text.
+                cell.value = ILLEGAL_CHARACTERS_RE.sub("", value)
+                cell.data_type = "s"
+            else:
+                cell.value = value
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+            if index % 2 == 0:
+                cell.fill = PatternFill("solid", fgColor="F2F6FA")
+        sheet.row_dimensions[index].height = 65 if failed else 32
+        sheet.cell(index, 7).number_format = "dd/mm/yyyy hh:mm:ss"
+        status = sheet.cell(index, 5)
+        status.fill = PatternFill("solid", fgColor="FDE2E2" if failed else "DCFCE7")
+        status.font = Font(bold=True, color="991B1B" if failed else "166534")
+        if not failed and item.message.startswith("Validated using"):
+            status.comment = Comment(item.message, "GARAN")
 
-    with destination.open(
-        "w",
-        encoding="utf-8",
-    ) as file:
-        json.dump(
-            data,
-            file,
-            ensure_ascii=False,
-            indent=2,
-        )
-
-    return destination
+    sheet.auto_filter.ref = f"A4:G{sheet.max_row}"
+    sheet.print_title_rows = "1:4"
+    sheet.page_setup.orientation = "landscape"
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    return book
 
 
-def save_generation_report(
-    report: GenerationReport,
-) -> dict[str, Path]:
-    """
-    Save CSV and JSON reports.
-
-    Each execution receives a unique report filename.
-    """
-
-    REPORTS_DIR.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
-    timestamp = report.started_at.strftime(
-        "%Y%m%d_%H%M%S_%f"
-    )
-
-    csv_path = (
-        REPORTS_DIR / f"garan_report_{timestamp}.csv"
-    )
-
-    json_path = (
-        REPORTS_DIR / f"garan_report_{timestamp}.json"
-    )
-
+def save_generation_report(report: GenerationReport) -> dict[str, Path]:
+    timestamp = report.started_at.strftime("%Y%m%d_%H%M%S_%f")
+    destination = REPORTS_DIR / f"garan_report_{timestamp}.xlsx"
     try:
-        save_csv_report(report, csv_path)
-        save_json_report(report, json_path)
-
-    except OSError as exc:
-        raise ReportGenerationError(
-            f"Unable to save generation reports: {exc}"
-        ) from exc
-
-    return {
-        "csv": csv_path,
-        "json": json_path,
-    }
+        REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=REPORTS_DIR, suffix=".xlsx", delete=False) as tmp:
+            staged = Path(tmp.name)
+        try:
+            build_workbook(report).save(staged)
+            staged.replace(destination)
+        finally:
+            staged.unlink(missing_ok=True)
+    except Exception as exc:
+        raise ReportGenerationError(f"Cannot save Excel report: {exc}") from exc
+    return {"xlsx": destination}

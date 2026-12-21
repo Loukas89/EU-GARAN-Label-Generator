@@ -324,7 +324,7 @@ def generate_label(
 
     return export_svg(
         tree=modified,
-        sku=validated.sku,
+        code=validated.code,
         variant=variant,
         expected_viewbox=TEMPLATES[variant]["viewbox"],
         destination_directory=destination_directory,

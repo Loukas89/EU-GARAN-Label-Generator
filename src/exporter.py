@@ -99,7 +99,7 @@ def validate_svg_file(svg_path: Path, expected_viewbox=None):
 
 def export_svg(
     tree,
-    sku: str,
+    code: str,
     variant: str,
     expected_viewbox=None,
     destination_directory: Path | None = None,
@@ -130,7 +130,7 @@ def export_svg(
     )
 
     destination = output_directory / (
-        f"{sku}_GARAN_{SVG_SUFFIX[variant]}.svg"
+        f"{code}_GARAN_{SVG_SUFFIX[variant]}.svg"
     )
 
     temporary_path = None
@@ -166,7 +166,7 @@ def export_svg(
 
     except (OSError, etree.LxmlError) as exc:
         raise ExportError(
-            f"SVG export failed for {sku}: {exc}"
+            f"SVG export failed for {code}: {exc}"
         ) from exc
 
     finally:
