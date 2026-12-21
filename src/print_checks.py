@@ -1,0 +1,94 @@
+"""Check rendered QR symbols and produce a separate, actual-size print proof."""
+from io import BytesIO
+from math import hypot
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+import zxingcpp
+from exporter import validate_svg_file
+
+QR_URL = "https://europa.eu/youreurope/commercial-guarantee-durability"
+PAGE_MM = (95, 100)
+
+
+def verify_qr(image):
+    """Measure all four sides of the decoded symbol, excluding the quiet zone."""
+    codes = zxingcpp.read_barcodes(image, formats=zxingcpp.BarcodeFormat.QRCode)
+    if len(codes) != 1 or codes[0].text.rstrip("/") != QR_URL:
+        raise ValueError("Missing, ambiguous or incorrect GARAN QR code")
+    pos = codes[0].position
+    corners = [pos.top_left, pos.top_right, pos.bottom_right, pos.bottom_left]
+    for a, b in zip(corners, corners[1:] + corners[:1]):
+        mm = hypot((a.x - b.x) * PAGE_MM[0] / image.width,
+                   (a.y - b.y) * PAGE_MM[1] / image.height)
+        if mm < 20:
+            raise ValueError(f"QR side measures only {mm:.2f} mm at 95 x 100 mm")
+
+
+def check_browser_qr(page):
+    """Rasterize the currently validated full label at 12 pixels per mm."""
+    original = page.viewport_size
+    try:
+        page.set_viewport_size({"width": 1140, "height": 1200})
+        # The root can be inline or a standalone SVG. Size only the test view.
+        svg = page.locator("svg")
+        svg.evaluate("""s => {
+            s.style.width = '1140px';
+            s.style.height = '1200px';
+        }""")
+        with Image.open(BytesIO(svg.screenshot())) as image:
+            verify_qr(image.convert("L"))
+    finally:
+        if original:
+            page.set_viewport_size(original)
+
+
+def verify_pdf(path):
+    import pymupdf
+
+    with pymupdf.open(path) as doc:
+        if len(doc) != 1:
+            raise ValueError("Expected one PDF page")
+        page = doc[0]
+        for dimension, expected in zip((page.rect.width, page.rect.height), PAGE_MM):
+            if abs(dimension * 25.4 / 72 - expected) > 0.01:
+                raise ValueError("Expected a 95 x 100 mm PDF page")
+        sizes = set()
+        for block in page.get_text("dict")["blocks"]:
+            for line in block.get("lines", []):
+                for span in line["spans"]:
+                    if not span["text"].strip():
+                        continue
+                    size = round(span["size"])
+                    face = {9: "Inter-Regular", 80: "Inter-ExtraBold"}.get(size)
+                    if abs(size - span["size"]) > 0.02 or span["font"] != face:
+                        raise ValueError(f"Unexpected PDF typography: {span['font']} {span['size']} pt")
+                    sizes.add(size)
+        if sizes != {9, 80}:
+            raise ValueError("Cannot verify editable PDF font sizes")
+        pixels = page.get_pixmap(dpi=300, colorspace=pymupdf.csGRAY)
+        verify_qr(Image.frombytes("L", (pixels.width, pixels.height), pixels.samples))
+
+
+def export_print_proof(source: Path) -> Path:
+    """Use only the staged monochrome label. Never edit a published SVG."""
+    pdf = source.with_suffix(".pdf")
+    tree = validate_svg_file(source, "0 0 269.29 283.46")
+    root = tree.getroot()
+    root.set("width", "95mm")
+    root.set("height", "100mm")
+    with TemporaryDirectory(dir=source.parent) as tmp:
+        sized = Path(tmp) / "proof.svg"
+        tree.write(str(sized), encoding="UTF-8", xml_declaration=True)
+        proof = sized.with_suffix(".pdf")
+        subprocess.run(
+            [os.environ.get("GARAN_INKSCAPE", "inkscape"), str(sized.resolve()),
+             "--export-area-page", f"--export-filename={proof.resolve()}"],
+            check=True, timeout=60,
+        )
+        verify_pdf(proof)
+        os.replace(proof, pdf)
+    return pdf

@@ -1,14 +1,10 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from math import isfinite
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
-import re
-
 from lxml import etree
-from playwright.sync_api import Error as PlaywrightError, sync_playwright
-
 from exporter import export_svg
 from validator import Product, validate_product
 
@@ -23,23 +19,13 @@ TEMPLATE_DIR = BASE_DIR / "templates"
 SVG_NAMESPACE = "http://www.w3.org/2000/svg"
 NAMESPACES = {"svg": SVG_NAMESPACE}
 
-# Retain previous modes.
-# Centering is the new default, as requested.
-
-PLACEMENT_MODES = (
-    "center",
-    "official",
-    "right_align_preview",
-)
-
-
-# ==================================================
 # SVG TEMPLATES
 # ==================================================
 
 TEMPLATES = {
     "colour": {
         "filename": "GARAN Label_colour.svg",
+        "sha256": "3414c8366823db39702d2557e614f882b530487ce589e903afdc98b7225e1ab1",
         "viewbox": "0 0 269.29 283.46",
         "fields": {
             "Brand/Trademark": "translate(6.32 74.52)",
@@ -49,6 +35,7 @@ TEMPLATES = {
     },
     "black_white": {
         "filename": "GARAN Label_black and white.svg",
+        "sha256": "a5112043ed1f8eda7fcb8061b4cf76bf938c44ec26a10fd8e06375fe1ca9968d",
         "viewbox": "0 0 269.29 283.46",
         "fields": {
             "Brand/Trademark": "translate(6.05 74.87)",
@@ -58,6 +45,7 @@ TEMPLATES = {
     },
     "nested": {
         "filename": "GARAN Label_nested display.svg",
+        "sha256": "1c1122b25f39333b329e4156b572b65f1f850592df0b061358b9404f43acb994",
         "viewbox": "0 0 368.5 56.69",
         "fields": {
             "XX": "translate(10.39 46.65)",
@@ -104,8 +92,12 @@ def load_template(variant: str) -> etree._ElementTree:
         )
 
     try:
+        # Git for Windows can convert line endings on checkout.
+        data = template_path.read_bytes().replace(b"\r\n", b"\n")
+        if sha256(data).hexdigest() != TEMPLATES[variant]["sha256"]:
+            raise LabelGenerationError(f"Unexpected template contents: {template_path.name}")
         tree = etree.parse(
-            str(template_path),
+            BytesIO(data),
             parser=create_secure_parser(),
         )
 
@@ -178,20 +170,6 @@ def locate_editable_fields(
     return result
 
 
-def locate_modified_fields(
-    tree: etree._ElementTree,
-    variant: str,
-):
-    """Find fields before a translation is applied."""
-
-    return locate_editable_fields(
-        tree,
-        variant,
-        expect_placeholder_text=False,
-    )
-
-
-# ==================================================
 # TEXT REPLACEMENT
 # ==================================================
 
@@ -253,175 +231,17 @@ def clear_editable_text(
 
 
 # ==================================================
-# SVG TRANSFORM UTILITIES
-# ==================================================
-
-def _parse_translate(
-    transform: str,
-) -> tuple[float, float]:
-
-    match = re.fullmatch(
-        r"translate\(\s*([-+]?\d+(?:\.\d+)?)\s+"
-        r"([-+]?\d+(?:\.\d+)?)\s*\)",
-        transform,
-    )
-
-    if not match:
-        raise LabelGenerationError(
-            f"Unsupported XX transform: {transform}"
-        )
-
-    return (
-        float(match.group(1)),
-        float(match.group(2)),
-    )
-
-
-def _text_indices(
-    tree: etree._ElementTree,
-    variant: str,
-) -> dict[str, int]:
-    """
-    Identify editable elements by their XML positions.
-
-    These positions remain usable after XX is moved.
-    """
-
-    fields = locate_editable_fields(
-        tree,
-        variant,
-    )
-
-    texts = tree.getroot().xpath(
-        ".//svg:text",
-        namespaces=NAMESPACES,
-    )
-
-    return {
-        field: next(
-            i
-            for i, element in enumerate(texts)
-            if element is target
-        )
-        for field, target in fields.items()
-    }
-
-
-# ==================================================
 # STRUCTURAL INTEGRITY
-# ==================================================
 
-def verify_integrity(
-    original_tree: etree._ElementTree,
-    modified_tree: etree._ElementTree,
-    variant: str,
-    allow_xx_transform_change: bool = False,
-) -> None:
-    """
-    Compare complete SVG trees.
-
-    Only editable text may change.
-    Optionally allow a horizontal XX translation.
-
-    Changes to fonts, CSS, QR, artwork and other
-    SVG attributes are rejected.
-    """
-
-    old = deepcopy(original_tree)
-    new = deepcopy(modified_tree)
-
-    indices = _text_indices(
-        old,
-        variant,
-    )
-
-    original_texts = old.getroot().xpath(
-        ".//svg:text",
-        namespaces=NAMESPACES,
-    )
-
-    modified_texts = new.getroot().xpath(
-        ".//svg:text",
-        namespaces=NAMESPACES,
-    )
-
-    if len(original_texts) != len(modified_texts):
-        raise LabelGenerationError(
-            "SVG text structure changed."
-        )
-
-    for field, index in indices.items():
-
-        original_element = original_texts[index]
-        new_element = modified_texts[index]
-
-        expected_transform = (
-            TEMPLATES[variant]["fields"][field]
-        )
-
-        current_transform = new_element.get(
-            "transform"
-        )
-
-        if (
-            field == "XX"
-            and allow_xx_transform_change
-        ):
-
-            old_y = _parse_translate(
-                expected_transform
-            )[1]
-
-            new_x, new_y = _parse_translate(
-                current_transform or ""
-            )
-
-            if (
-                not isfinite(new_x)
-                or abs(new_y - old_y) > 1e-6
-            ):
-                raise LabelGenerationError(
-                    "XX vertical transform changed."
-                )
-
-            # Normalize XX transform in comparison copy.
-            new_element.set(
-                "transform",
-                expected_transform,
-            )
-
-        elif current_transform != expected_transform:
-
-            raise LabelGenerationError(
-                f"Unauthorized transform change: {field}"
-            )
-
-        _clear_field_text(
-            original_element
-        )
-
-        _clear_field_text(
-            new_element
-        )
-
-    original_bytes = etree.tostring(
-        old.getroot(),
-        method="c14n",
-    )
-
-    modified_bytes = etree.tostring(
-        new.getroot(),
-        method="c14n",
-    )
-
-    if original_bytes != modified_bytes:
-        raise LabelGenerationError(
-            "Unauthorized SVG artwork, "
-            "font or structure change."
-        )
+def verify_integrity(original_tree, modified_tree, variant):
+    """Allow only the contents of the designated fields to differ."""
+    old, new = deepcopy(original_tree), deepcopy(modified_tree)
+    for tree in (old, new):
+        clear_editable_text(tree, variant)
+    if etree.tostring(old, method="c14n") != etree.tostring(new, method="c14n"):
+        raise LabelGenerationError("Unexpected SVG artwork or position change.")
 
 
-# ==================================================
 # PRODUCT FIELD MAPPING
 # ==================================================
 
@@ -448,263 +268,6 @@ def build_replacements(
 
 
 # ==================================================
-# CHROMIUM NUMBER MEASUREMENT
-# ==================================================
-
-MEASURE_NUMBER_SCRIPT = r"""
-(index) => {
-
-    const svg = document.querySelector("svg");
-
-    const element = svg?.querySelectorAll("text")[index];
-
-    if (!element) {
-        throw new Error("XX text element missing.");
-    }
-
-    const bbox = element.getBBox();
-
-    const root = svg.getScreenCTM();
-    const item = element.getScreenCTM();
-
-    if (!root || !item) {
-        throw new Error("SVG matrix unavailable.");
-    }
-
-    const matrix = root
-        .inverse()
-        .multiply(item);
-
-    const corners = [
-        [bbox.x, bbox.y],
-        [bbox.x + bbox.width, bbox.y],
-        [bbox.x, bbox.y + bbox.height],
-        [bbox.x + bbox.width, bbox.y + bbox.height],
-    ];
-
-    const xs = corners.map(([x, y]) =>
-        matrix.a * x
-        + matrix.c * y
-        + matrix.e
-    );
-
-    const left = Math.min(...xs);
-    const right = Math.max(...xs);
-
-    return {
-        left: left,
-        right: right,
-        width: right - left,
-        center_x: (left + right) / 2,
-    };
-}
-"""
-
-
-def measure_number_in_page(
-    page,
-    svg_path: Path,
-    index: int,
-) -> dict:
-
-    page.goto(
-        svg_path.resolve().as_uri(),
-        wait_until="load",
-    )
-
-    page.evaluate(
-        "async () => { await document.fonts.ready; }"
-    )
-
-    return page.evaluate(
-        MEASURE_NUMBER_SCRIPT,
-        index,
-    )
-
-
-# ==================================================
-# XX ALIGNMENT CALCULATION
-# ==================================================
-
-def _calculate_shift(
-    original_tree: etree._ElementTree,
-    modified_tree: etree._ElementTree,
-    variant: str,
-    mode: str,
-) -> float:
-    """
-    Calculate XX horizontal movement.
-
-    center:
-        Match the center of the original XX box.
-
-    right_align_preview:
-        Match the right edge of the original XX box.
-    """
-
-    index = _text_indices(
-        original_tree,
-        variant,
-    )["XX"]
-
-    with TemporaryDirectory(
-        prefix="garan_position_"
-    ) as folder:
-
-        original_path = (
-            Path(folder) / "original.svg"
-        )
-
-        changed_path = (
-            Path(folder) / "changed.svg"
-        )
-
-        original_tree.write(
-            str(original_path),
-            encoding="utf-8",
-            xml_declaration=True,
-        )
-
-        modified_tree.write(
-            str(changed_path),
-            encoding="utf-8",
-            xml_declaration=True,
-        )
-
-        try:
-            with sync_playwright() as playwright:
-
-                browser = playwright.chromium.launch(
-                    headless=True
-                )
-
-                try:
-                    page = browser.new_page()
-
-                    reference = measure_number_in_page(
-                        page,
-                        original_path,
-                        index,
-                    )
-
-                    changed = measure_number_in_page(
-                        page,
-                        changed_path,
-                        index,
-                    )
-
-                finally:
-                    browser.close()
-
-        except PlaywrightError as exc:
-            raise LabelGenerationError(
-                "Chromium alignment measurement failed: "
-                f"{exc}"
-            ) from exc
-
-    for item in (reference, changed):
-
-        if not all(
-            isfinite(item[key])
-            for key in (
-                "left",
-                "right",
-                "width",
-                "center_x",
-            )
-        ):
-            raise LabelGenerationError(
-                "Invalid XX text measurements."
-            )
-
-        if item["width"] <= 0:
-            raise LabelGenerationError(
-                "XX text has invalid width."
-            )
-
-    key = (
-        "center_x"
-        if mode == "center"
-        else "right"
-    )
-
-    shift = (
-        reference[key]
-        - changed[key]
-    )
-
-    if not isfinite(shift):
-        raise LabelGenerationError(
-            "Invalid XX positioning shift."
-        )
-
-    return shift
-
-
-def calculate_preview_shift(
-    original_tree,
-    modified_tree,
-    variant: str,
-) -> float:
-    """Previous right-alignment preview compatibility."""
-
-    return _calculate_shift(
-        original_tree,
-        modified_tree,
-        variant,
-        "right_align_preview",
-    )
-
-
-def _move_xx(
-    original_tree,
-    modified_tree,
-    variant: str,
-    mode: str,
-) -> None:
-
-    shift = _calculate_shift(
-        original_tree,
-        modified_tree,
-        variant,
-        mode,
-    )
-
-    original_transform = (
-        TEMPLATES[variant]["fields"]["XX"]
-    )
-
-    old_x, old_y = _parse_translate(
-        original_transform
-    )
-
-    element = locate_modified_fields(
-        modified_tree,
-        variant,
-    )["XX"]
-
-    element.set(
-        "transform",
-        f"translate({old_x + shift:.6f} {old_y:g})",
-    )
-
-
-def apply_preview_alignment(
-    original_tree,
-    modified_tree,
-    variant: str,
-) -> None:
-    """Previous right-alignment preview."""
-
-    _move_xx(
-        original_tree,
-        modified_tree,
-        variant,
-        "right_align_preview",
-    )
-
-
-# ==================================================
 # GENERATE ONE GARAN SVG
 # ==================================================
 
@@ -712,29 +275,15 @@ def generate_label(
     product: Product,
     variant: str,
     destination_directory: Path | None = None,
-    placement_mode: str = "center",
+    placement_mode: str = "official",
 ) -> Path:
-    """
-    Generate one GARAN SVG.
-
-    center:
-        Center only XX horizontally.
-
-    official:
-        Preserve original element positions.
-
-    right_align_preview:
-        Previous experimental right alignment.
-
-    All modes preserve original font properties.
-    """
-
+    """Replace text without changing any template coordinates."""
     if variant not in TEMPLATES:
         raise LabelGenerationError(
             f"Unsupported variant: {variant}"
         )
 
-    if placement_mode not in PLACEMENT_MODES:
+    if placement_mode != "official":
         raise LabelGenerationError(
             f"Unsupported placement mode: {placement_mode}"
         )
@@ -773,25 +322,6 @@ def generate_label(
         variant,
     )
 
-    # Move only the editable XX field if requested.
-    if placement_mode != "official":
-        _move_xx(
-            original,
-            modified,
-            variant,
-            placement_mode,
-        )
-
-    # Verify again after positioning.
-    verify_integrity(
-        original,
-        modified,
-        variant,
-        allow_xx_transform_change=(
-            placement_mode != "official"
-        ),
-    )
-
     return export_svg(
         tree=modified,
         sku=validated.sku,
@@ -808,7 +338,7 @@ def generate_label(
 def generate_product_labels(
     product: Product,
     destination_directory: Path | None = None,
-    placement_mode: str = "center",
+    placement_mode: str = "official",
 ) -> dict[str, Path]:
 
     validated = validate_product(

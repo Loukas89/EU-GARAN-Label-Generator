@@ -1,0 +1,94 @@
+import os
+import sys
+import unittest
+from dataclasses import replace
+from copy import deepcopy
+from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import label_generator as gen
+import layout_validator as layout
+from print_checks import verify_qr, verify_pdf, check_browser_qr, export_print_proof
+from validator import Product
+
+PRODUCT = Product("DEMO-001", "Example Brand", "MODEL-001", "3", True, True, True)
+
+
+class TestLabels(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+
+    def test_all_fields_and_anchors(self):
+        for years in ("3", "5", "10", "15"):
+            product = replace(PRODUCT, warranty_years=years)
+            files = gen.generate_product_labels(product, self.folder)
+            self.assertEqual(set(files), {"colour", "black_white", "nested"})
+            for key, path in files.items():
+                reference = gen.load_template(key)
+                current = layout._load_tree(path)
+                indices = layout._field_indices(reference, key)
+                layout._check_structure(reference, current, key, indices)
+                fields = gen.locate_editable_fields(current, key, False)
+                expected = {"XX": years}
+                if key != "nested":
+                    expected.update({"Brand/Trademark": product.brand,
+                                     "Model identifier": product.model_identifier})
+                self.assertEqual({k: gen.get_text_content(v) for k, v in fields.items()}, expected)
+
+    def test_moved_years_rejected(self):
+        tree = gen.load_template("nested")
+        changed = deepcopy(tree)
+        gen.locate_editable_fields(changed, "nested")["XX"].set("transform", "translate(12 46.65)")
+        with self.assertRaises(layout.LayoutValidationError):
+            layout._check_structure(tree, changed, "nested", layout._field_indices(tree, "nested"))
+        with self.assertRaises(gen.LabelGenerationError):
+            gen.generate_label(PRODUCT, "nested", self.folder, placement_mode="center")
+
+    def test_modified_input_rejected(self):
+        path = gen.TEMPLATE_DIR / gen.TEMPLATES["nested"]["filename"]
+        local = self.folder / path.name
+        local.write_bytes(path.read_bytes().replace(b"#034ea2", b"#000000"))
+        with patch.object(gen, "TEMPLATE_DIR", self.folder):
+            with self.assertRaisesRegex(gen.LabelGenerationError, "Unexpected template"):
+                gen.load_template("nested")
+
+    def test_artwork_change_rejected(self):
+        original = gen.load_template("colour")
+        changed = deepcopy(original)
+        changed.getroot().set("width", "95mm")
+        with self.assertRaises(gen.LabelGenerationError):
+            gen.verify_integrity(original, changed, "colour")
+
+    def test_wrong_weight_rejected(self):
+        for name in ("XX", "Brand/Trademark"):
+            with self.assertRaises(layout.LayoutValidationError):
+                layout._validate_font_faces([{"familyName": "Inter", "postScriptName": "Inter-Bold"}], name)
+
+    def test_missing_qr_rejected(self):
+        with self.assertRaises(ValueError):
+            verify_qr(Image.new("L", (950, 1000), 255))
+
+    @unittest.skipUnless(os.getenv("GARAN_INTEGRATION"), "Requires Chromium, Inter and Inkscape")
+    def test_batch(self):
+        with layout.validation_page() as page:
+            for years in ("3", "5", "10", "15"):
+                product = replace(PRODUCT, warranty_years=years)
+                files = gen.generate_product_labels(product, self.folder)
+                for key, path in files.items():
+                    layout.validate_label_layout(path, key, page=page)
+                    if key != "nested":
+                        check_browser_qr(page)
+                source = files["black_white"]
+                before = source.read_bytes()
+                verify_pdf(export_print_proof(source))
+                self.assertEqual(before, source.read_bytes())
+            bad = replace(PRODUCT, model_identifier="W" * 40)
+            path = gen.generate_label(bad, "colour", self.folder)
+            with self.assertRaisesRegex(layout.LayoutValidationError, "exceeds"):
+                layout.validate_label_layout(path, "colour", page=page)

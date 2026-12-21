@@ -39,8 +39,15 @@ def get_font_files():
     extensions = {".ttf", ".otf", ".ttc"}
     files = set()
 
-    for directory in get_windows_font_directories():
-        for path in directory.iterdir():
+    directories = get_windows_font_directories()
+    if os.name != "nt":
+        directories.extend([Path.home() / ".fonts", Path.home() / ".local/share/fonts",
+                            Path("/usr/share/fonts"), Path("/usr/local/share/fonts"),
+                            Path.home() / "Library/Fonts", Path("/Library/Fonts")])
+    if os.environ.get("GARAN_FONT_DIR"):
+        directories.append(Path(os.environ["GARAN_FONT_DIR"]))
+    for directory in directories:
+        for path in directory.rglob("*"):
             if path.suffix.lower() in extensions:
                 files.add(path)
 
@@ -76,6 +83,9 @@ def inspect_font(font):
         or name.startswith("inter-")
         for name in names
     ):
+        return set()
+
+    if "OS/2" in font and font["OS/2"].fsSelection & 1:
         return set()
 
     weights = set()
