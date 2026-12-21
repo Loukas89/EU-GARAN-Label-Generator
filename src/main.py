@@ -14,7 +14,8 @@ from excel_reader import (
 )
 from exporter import OUTPUT_DIRECTORIES
 from label_generator import generate_product_labels
-from layout_validator import validate_label_layout
+from layout_validator import validate_label_layout, validation_page
+from print_checks import check_browser_qr, export_print_proof
 from report_generator import (
     GenerationReport,
     ReportGenerationError,
@@ -58,6 +59,8 @@ def parse_arguments():
         help="Path to the product dataset.",
     )
 
+    parser.add_argument("--print-pdf", action="store_true",
+                        help="Also generate a 95 x 100 mm monochrome PDF proof using Inkscape.")
     return parser.parse_args()
 
 
@@ -78,7 +81,8 @@ def publish_validated_files(
     Restore existing files when publication fails.
     """
 
-    if set(generated_files) != set(SVG_VARIANTS):
+    variants = SVG_VARIANTS + (("proof",) if "proof" in generated_files else ())
+    if set(generated_files) != set(variants):
         raise ValueError(
             "Generated SVG variants are incomplete."
         )
@@ -99,7 +103,7 @@ def publish_validated_files(
         # 1. Verify and prepare all SVG files
         # ------------------------------------------
 
-        for variant in SVG_VARIANTS:
+        for variant in variants:
             source = Path(generated_files[variant])
 
             if not source.is_file():
@@ -107,7 +111,7 @@ def publish_validated_files(
                     f"Missing staged SVG: {source}"
                 )
 
-            destination_dir = OUTPUT_DIRECTORIES[variant]
+            destination_dir = OUTPUT_DIRECTORIES["black_white" if variant == "proof" else variant]
             destination_dir.mkdir(
                 parents=True,
                 exist_ok=True,
@@ -121,7 +125,7 @@ def publish_validated_files(
             # filesystem as the final destination.
             with tempfile.NamedTemporaryFile(
                 prefix=".garan_publish_",
-                suffix=".svg",
+                suffix=source.suffix,
                 dir=destination_dir,
                 delete=False,
             ) as temporary_file:
@@ -144,7 +148,7 @@ def publish_validated_files(
         # 2. Publish the prepared SVG files
         # ------------------------------------------
 
-        for variant in SVG_VARIANTS:
+        for variant in variants:
             destination = destinations[variant]
 
             os.replace(
@@ -205,7 +209,7 @@ def publish_validated_files(
 # PRODUCT PROCESSING
 # ==================================================
 
-def process_product(product, report):
+def process_product(product, report, page, print_pdf=False):
     """
     Generate, validate and publish one product.
 
@@ -254,7 +258,13 @@ def process_product(product, report):
                 validate_label_layout(
                     svg_path=generated_files[variant],
                     variant=variant,
+                    page=page,
                 )
+                if variant != "nested":
+                    check_browser_qr(page)
+
+            if print_pdf:
+                generated_files["proof"] = export_print_proof(generated_files["black_white"])
 
             # --------------------------------------
             # 3. Publish validated SVG files
@@ -420,11 +430,10 @@ def main():
     # 4. Process valid products
     # ----------------------------------------------
 
-    for product in read_result.products:
-        process_product(
-            product,
-            report,
-        )
+    if read_result.products:
+        with validation_page() as page:
+            for product in read_result.products:
+                process_product(product, report, page, arguments.print_pdf)
 
     # ----------------------------------------------
     # 5. Generate execution reports

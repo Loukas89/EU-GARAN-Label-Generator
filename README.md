@@ -124,7 +124,7 @@ Generates CSV and JSON reports containing validation and processing outcomes.
 
 ## 3. Example Output
 
-The following examples demonstrate the three SVG variants using fictional product information.
+These older examples use fictional data and predate the change to fixed anchors. Regenerate the demo workbook for the current placement.
 
 ### Colour and Black & White Labels
 
@@ -317,7 +317,7 @@ The `assets/examples/` folder contains documentation examples.
 
 The `output/` directories contain generated files, which are excluded from Git tracking.
 
-Development test files were archived separately during project cleanup and are not part of the current production-oriented structure.
+Regression tests are in tests/test_labels.py.
 
 ---
 
@@ -375,7 +375,7 @@ Download the Inter font family from:
 
 https://rsms.me/inter/
 
-Install the font faces required by the original SVG templates.
+Install the static Inter Regular, SemiBold and ExtraBold faces. Regular and ExtraBold are used by editable fields. Fixed outlines do not require a separate font check. Some variable font installations report Regular for ExtraBold and will fail validation. Use the static faces in that case. GARAN_FONT_DIR adds an inspection directory but does not install fonts for Chromium or Inkscape.
 
 The application includes automated font checks to help identify missing or substituted fonts.
 
@@ -390,6 +390,9 @@ lxml==6.1.3
 openpyxl==3.1.5
 playwright==1.64.1
 fonttools
+Pillow>=10
+zxing-cpp>=2.3
+PyMuPDF>=1.24
 ```
 
 These dependencies are declared in `requirements.txt`.
@@ -445,6 +448,18 @@ Run the application from the project root:
 ```powershell
 python src/main.py
 ```
+
+### Optional monochrome PDF proof
+
+Install Inkscape and add its executable to PATH or set GARAN_INKSCAPE to the full executable path. Then run
+
+```powershell
+python src/main.py --print-pdf
+```
+
+The normal command still publishes three SVGs. Both full labels undergo a QR check at a simulated 95 × 100 mm using one Chromium session per batch. Only the optional command adds a single-page PDF under output/print. It sizes a temporary copy and checks the exported page, editable font faces and sizes, QR destination and minimum detected side length. A failure prevents new files for this SKU from being published. Prior files can remain on disk. Use only files listed in the latest successful report.
+
+The PDF is a size proof. It does not certify CMYK, the outlined translations' type size or physical scannability. For a paper test, print at actual size (100%) with fitting disabled, measure the page and scan the QR on a phone. Keep the nested SVG for digital use only.
 
 ### Processing Workflow
 
@@ -526,29 +541,9 @@ This allows the generator to detect unexpected font substitutions.
 
 Source-level typography validation and browser-rendered font verification are complementary checks.
 
-### Challenge 2: Accurate XX Positioning
+### Challenge 2: Preserving template positions
 
-**Problem**
-
-Warranty-duration text required precise horizontal positioning without changing the original font size.
-
-Different numbers can produce different text widths.
-
-**Investigation**
-
-SVG transformations, coordinate systems and rendered bounding boxes were examined.
-
-**Solution**
-
-The generator uses Chromium-based SVG geometry measurements to calculate the horizontal position of the editable `XX` field.
-
-**Engineering Lesson**
-
-Rendered geometry is more reliable for positioning than estimating text width from character counts.
-
-**Limitation**
-
-This project-specific centering adjustment has not been independently confirmed as compliant with European Commission template alignment guidance.
+Only the original text anchors are supported. The generator replaces placeholder text without moving or resizing it. The validator rejects transform changes and text outside its configured region. The source checksums pin the repository templates after CRLF normalization. Review any new template version before updating those checksums.
 
 ### Challenge 3: SVG Template Integrity
 
@@ -733,13 +728,13 @@ It does not establish comprehensive coverage of every possible dataset.
 
 ### 13.7 Test Reproducibility
 
-The automated tests were executed successfully during development.
+Run the regression tests from the project root. The optional integration test requires installed Inter fonts, Playwright Chromium and Inkscape.
 
-Following project cleanup, the development test files were moved to a separate local archive.
-
-The original `tests/` directory is therefore not included in the current production-oriented project structure.
-
-The documented results represent completed development testing rather than an executable test suite distributed with this repository.
+```powershell
+python -m unittest discover -s tests -v
+$env:GARAN_INTEGRATION = "1"
+python -m unittest discover -s tests -v
+```
 
 ### 13.8 What the Tests Demonstrate
 
@@ -758,7 +753,6 @@ Successful testing does not independently establish:
 
 - Full EU GARAN legal compliance
 - Legal eligibility of individual products
-- Regulatory approval of custom positioning
 - CMYK or print-production approval
 - Identical font rendering across all environments
 - Correctness for every possible product dataset
@@ -784,9 +778,7 @@ The generator is designed to retain:
 
 Only designated editable text elements are modified.
 
-The `XX` field receives a project-specific horizontal centering adjustment without changing its font size.
-
-This adjustment requires separate regulatory assessment before it can be treated as compliant with official template positioning requirements.
+The years retain the original XX position on every variant.
 
 ---
 

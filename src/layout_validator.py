@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from math import isfinite
@@ -99,7 +100,6 @@ FIELD_CONFIG = {
 GEOMETRY_TOLERANCE = 0.4
 FONT_SIZE_TOLERANCE = 0.05
 SPACING_TOLERANCE_PX = 0.035
-CENTER_TOLERANCE = 0.75
 ANCHOR_TOLERANCE = 0.75
 
 
@@ -206,39 +206,6 @@ def _field_indices(
     return indices
 
 
-TRANSLATE_RE = re.compile(
-    r"translate\(\s*"
-    r"([-+]?\d+(?:\.\d+)?)\s+"
-    r"([-+]?\d+(?:\.\d+)?)\s*\)"
-)
-
-
-def _parse_translate(
-    value: str,
-) -> tuple[float, float]:
-
-    match = TRANSLATE_RE.fullmatch(
-        value or ""
-    )
-
-    if not match:
-        raise LayoutValidationError(
-            f"Unexpected XX transform: {value!r}"
-        )
-
-    result = (
-        float(match.group(1)),
-        float(match.group(2)),
-    )
-
-    if not all(map(isfinite, result)):
-        raise LayoutValidationError(
-            "XX translation is not finite."
-        )
-
-    return result
-
-
 def _clear_text(element):
     for node in element.iter():
         node.text = None
@@ -256,7 +223,7 @@ def _check_structure(
     """
     Compare exact XML, CSS and artwork.
 
-    Ignore only permitted editable text and XX X translation.
+    Ignore only permitted editable text only.
     """
 
     before = deepcopy(reference_tree)
@@ -288,32 +255,8 @@ def _check_structure(
     for name, idx in indices.items():
         a, b = old[idx], new[idx]
 
-        original_transform = a.get("transform")
-        modified_transform = b.get("transform")
-
-        if name == "XX":
-            _, y_orig = _parse_translate(
-                original_transform
-            )
-
-            _, y_new = _parse_translate(
-                modified_transform
-            )
-
-            if abs(y_new - y_orig) > 1e-6:
-                raise LayoutValidationError(
-                    "XX vertical translation changed."
-                )
-
-            b.set(
-                "transform",
-                original_transform,
-            )
-
-        elif original_transform != modified_transform:
-            raise LayoutValidationError(
-                f"{name}: original transform changed."
-            )
+        if a.get("transform") != b.get("transform"):
+            raise LayoutValidationError(f"{name}: original transform changed.")
 
         _clear_text(a)
         _clear_text(b)
@@ -604,29 +547,15 @@ def _validate_font_faces(
                 f"rendered fallback: {face!r}"
             )
 
-        if field_name == "XX":
-            if (
-                "regular" in names
-                and "extrabold" not in names
-            ):
-                raise LayoutValidationError(
-                    f"{field_name}: Inter Regular "
-                    "face rendered instead of ExtraBold: "
-                    f"{face!r}"
-                )
+        # Generic variable Inter faces use the axis checked by _check_typography.
+        # Explicit static faces must match the requested weight exactly.
+        expected = "extrabold" if field_name == "XX" else "regular"
+        face_name = ps.replace("-", "").replace(" ", "")
+        if face_name not in {"inter", "intervariable", "intervar", "inter" + expected}:
+            raise LayoutValidationError(f"{field_name}: unexpected Inter face {face!r}")
+        if any(style in names for style in ("italic", "oblique")):
+            raise LayoutValidationError(f"{field_name}: unexpected italic face")
 
-        elif any(
-            word in names
-            for word in (
-                "extrabold",
-                "black",
-                "semibold",
-            )
-        ):
-            raise LayoutValidationError(
-                f"{field_name}: non-Regular "
-                f"Inter face rendered: {face!r}"
-            )
 
 
 # ==================================================
@@ -795,9 +724,23 @@ def _navigate_svg(
 # MEASURE REFERENCE AND GENERATED SVG
 # ==================================================
 
+
+
+@contextmanager
+def validation_page():
+    """Share one isolated Chromium page for a sequential batch."""
+    with sync_playwright() as playwright:
+        browser = _browser_launch(playwright)
+        try:
+            yield browser.new_page()
+        finally:
+            browser.close()
+
+
 def _measure_all(
     svg_path: Path,
     variant: str,
+    *, page=None,
 ):
 
     validate_variant(variant)
@@ -830,41 +773,17 @@ def _measure_all(
         indices,
     )
 
+    def measure(active):
+        _navigate_svg(active, reference_path)
+        original = _measure(active, indices)
+        _navigate_svg(active, svg_path)
+        return _measure(active, indices), original
+
     try:
-        with sync_playwright() as playwright:
-            browser = _browser_launch(
-                playwright
-            )
-
-            try:
-                page = browser.new_page()
-
-                try:
-                    _navigate_svg(
-                        page,
-                        reference_path,
-                    )
-
-                    original = _measure(
-                        page,
-                        indices,
-                    )
-
-                    _navigate_svg(
-                        page,
-                        svg_path,
-                    )
-
-                    generated = _measure(
-                        page,
-                        indices,
-                    )
-
-                finally:
-                    page.close()
-
-            finally:
-                browser.close()
+        if page is not None:
+            return measure(page)
+        with validation_page() as active:
+            return measure(active)
 
     except LayoutValidationError:
         raise
@@ -879,7 +798,6 @@ def _measure_all(
             f"Chromium measurement failed: {exc}"
         ) from exc
 
-    return generated, original
 
 
 # ==================================================
@@ -907,32 +825,17 @@ def measure_svg_fields(
 def validate_label_layout(
     svg_path: Path,
     variant: str,
-    placement_mode: str = "center",
+    placement_mode: str = "official",
+    *, page=None,
 ) -> list[TextMeasurement]:
-    """
-    Validate generated SVG.
-
-    The default alignment is center.
-
-    Alternative modes:
-    - official
-    - right_align_preview
-    """
-
-    valid_modes = (
-        "center",
-        "official",
-        "right_align_preview",
-    )
-
-    if placement_mode not in valid_modes:
-        raise LayoutValidationError(
-            f"Unsupported placement mode: {placement_mode}"
-        )
+    """Check original anchors, actual faces and bounds without moving text."""
+    if placement_mode != "official":
+        raise LayoutValidationError("Only official placement is supported.")
 
     generated, original = _measure_all(
         svg_path,
         variant,
+        page=page,
     )
 
     current = {
@@ -959,36 +862,8 @@ def validate_label_layout(
             spec,
         )
 
-        if name != "XX":
-            if (
-                abs(item.x - basis.x) > ANCHOR_TOLERANCE
-                or item.transform != spec["transform"]
-            ):
-                raise LayoutValidationError(
-                    f"{name}: original anchor changed."
-                )
-
-        else:
-            if placement_mode == "center":
-                deviation = abs(
-                    item.center_x - basis.center_x
-                )
-
-            elif placement_mode == "official":
-                deviation = abs(
-                    item.x - basis.x
-                )
-
-            else:
-                deviation = abs(
-                    (item.x + item.width)
-                    - (basis.x + basis.width)
-                )
-
-            if deviation > CENTER_TOLERANCE:
-                raise LayoutValidationError(
-                    f"XX: {placement_mode} alignment "
-                    f"failed; deviation={deviation:.3f}."
-                )
+        if (abs(item.x - basis.x) > ANCHOR_TOLERANCE
+                or item.transform != spec["transform"]):
+            raise LayoutValidationError(f"{name}: original anchor changed.")
 
     return generated
