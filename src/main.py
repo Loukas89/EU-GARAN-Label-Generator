@@ -16,7 +16,7 @@ from exporter import OUTPUT_DIRECTORIES
 from label_generator import generate_product_labels
 from layout_validator import validate_label_layout, validation_page
 from cmyk import export_cmyk
-from print_checks import render_full_label, verify_qr, export_print_proof
+from print_checks import render_label, verify_qr, export_print_proof
 from year_alignment import align_staged_years, verify_gap
 from report_generator import (
     GenerationReport,
@@ -62,7 +62,7 @@ def parse_arguments():
     )
 
     parser.add_argument("--print-pdf", action="store_true",
-                        help="Also generate a 95 x 100 mm monochrome proof and K-only CMYK PDF using Inkscape.")
+                        help="Also generate a 95 x 100 mm monochrome K-only CMYK PDF using Inkscape.")
     parser.add_argument("--template-position", action="store_true",
                         help="Keep the original XX position instead of aligning to the calendar.")
     return parser.parse_args()
@@ -85,7 +85,7 @@ def publish_validated_files(
     Restore existing files when publication fails.
     """
 
-    variants = SVG_VARIANTS + (("proof", "cmyk") if "proof" in generated_files else ())
+    variants = SVG_VARIANTS + (("cmyk",) if "cmyk" in generated_files else ())
     if set(generated_files) != set(variants):
         raise ValueError(
             "Generated SVG variants are incomplete."
@@ -115,7 +115,7 @@ def publish_validated_files(
                     f"Missing staged SVG: {source}"
                 )
 
-            destination_dir = OUTPUT_DIRECTORIES["black_white" if variant in ("proof", "cmyk") else variant]
+            destination_dir = OUTPUT_DIRECTORIES["black_white" if variant == "cmyk" else variant]
             destination_dir.mkdir(
                 parents=True,
                 exist_ok=True,
@@ -213,16 +213,19 @@ def publish_validated_files(
 # PRODUCT PROCESSING
 # ==================================================
 
-def prepare_full_label(path, variant, page, aligned):
+def prepare_label(path, variant, page, aligned):
     """The first pass uses the unchanged template anchors and checks bounds."""
     validate_label_layout(path, variant, page=page)
-    image = render_full_label(page)
+    if variant == "nested" and not aligned:
+        return
+    image = render_label(page, variant)
     if aligned:
         year_x = align_staged_years(path, variant, image)
         validate_label_layout(path, variant, page=page, year_x=year_x)
-        image = render_full_label(page)
+        image = render_label(page, variant)
         verify_gap(image, variant)
-    verify_qr(image)
+    if variant != "nested":
+        verify_qr(image)
 
 
 def process_product(product, report, page, print_pdf=False, aligned=True):
@@ -271,15 +274,14 @@ def process_product(product, report, page, print_pdf=False, aligned=True):
             # --------------------------------------
 
             page._garan_face_warning = False
-            for variant in ("colour", "black_white"):
-                prepare_full_label(generated_files[variant], variant, page, aligned)
-            validate_label_layout(generated_files["nested"], "nested", page=page)
+            for variant in SVG_VARIANTS:
+                prepare_label(generated_files[variant], variant, page, aligned)
 
             if print_pdf:
-                generated_files["proof"] = export_print_proof(
+                proof = export_print_proof(
                     generated_files["black_white"], aligned=aligned
                 )
-                generated_files["cmyk"] = export_cmyk(generated_files["proof"], aligned=aligned)
+                generated_files["cmyk"] = export_cmyk(proof, aligned=aligned)
 
             # --------------------------------------
             # 3. Publish validated SVG files

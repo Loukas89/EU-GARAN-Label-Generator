@@ -452,13 +452,13 @@ python src/main.py
 
 ### Year alignment
 
-By default, the CLI aligns the rightmost painted year digit on both full labels about 2 mm left of the calendar at 95 mm label width. The nested label is unchanged. The distance is a project estimate from the illustrated examples on printed pages 27 and 29 of the Commission guidelines. The guide cautions against changing alignment and does not specify a 2 mm gap. Confirm the interpretation before production. To retain the exact placeholder position use:
+By default, the CLI aligns the rightmost painted year digit on both full labels about 2 mm left of the calendar at 95 mm label width. Nested uses a gap of 9 SVG units in its 368.5-unit viewBox. These targets are visual estimates based on printed pages 27, 29 and 36 of the Commission guidelines. The guide cautions against changing alignment and supplies no exact gaps. Confirm the interpretation before production. To retain the exact placeholder position use:
 
 ```powershell
 python src/main.py --template-position --print-pdf
 ```
 
-### Optional monochrome print PDF and proof
+### Optional monochrome print PDF
 
 Install Inkscape. Windows checks standard Program Files and per-user installation folders automatically, then PATH. Set GARAN_INKSCAPE to the full executable path to override discovery. Then run
 
@@ -466,9 +466,9 @@ Install Inkscape. Windows checks standard Program Files and per-user installatio
 python src/main.py --print-pdf
 ```
 
-The normal command still publishes three SVGs. Both full labels undergo a QR check at a simulated 95 × 100 mm using one Chromium session per batch. The optional command adds two single-page PDFs under output/print. It sizes a temporary copy and checks the exported page, editable font faces and sizes, QR destination and minimum detected side length. A failure prevents new files for this SKU from being published. Prior files can remain on disk. Use only files listed in the latest successful report.
+The normal command still publishes three SVGs. Both full labels undergo a QR check at a simulated 95 × 100 mm using one Chromium session per batch. The optional command adds one single-page CMYK PDF under output/print. It sizes a temporary copy and checks the exported page, editable font faces and sizes, QR destination and minimum detected side length. A failure prevents new files for this SKU from being published. Prior files can remain on disk. Use only files listed in the latest successful report.
 
-Use the file ending in `_black_white_CMYK.pdf` for the monochrome print handoff. The file ending in `_black_white.pdf` remains the RGB size proof. Refresh dependencies with `python -m pip install -r requirements.txt` before using this option.
+Use `<SKU>_GARAN_PRINT_CMYK.pdf` for the monochrome print handoff. The RGB proof is validated in temporary staging and removed when staging closes. Reports list published files only. Older filenames remain on disk. Update any website links or import scripts using the previous names. Refresh dependencies with `python -m pip install -r requirements.txt` before using this option.
 
 The converter maps only the known monochrome template inks to DeviceCMYK paper white and pure process black (0/0/0/100), including the QR forms. It reopens the result and repeats the dimension, text and QR checks. Unexpected colours or unsupported graphics abort publication. SVG files are unaffected. This is a K-only vector PDF without an ICC output intent or PDF/X claim. Check any specific press profile with the printer. The checks cannot establish the nominal type size of outlined translations or physical scannability. For a paper test, print at actual size (100%) with fitting disabled, measure the page and scan the QR on a phone. Keep the nested SVG for digital use only.
 
@@ -519,9 +519,9 @@ The generator organizes output into four directories:
 
 | Directory | Description |
 |---|---|
-| `output/print/` | Full-size SVG output for print workflows |
-| `output/web/` | Full-size SVG output for digital presentation |
-| `output/web_nested/` | Compact Nested Display SVG output |
+| `output/print/` | `<SKU>_GARAN_PRINT.svg` and optional `<SKU>_GARAN_PRINT_CMYK.pdf` |
+| `output/web/` | `<SKU>_GARAN_WEB.svg` |
+| `output/web_nested/` | `<SKU>_GARAN_NESTED.svg` |
 | `output/reports/` | CSV and JSON processing reports |
 
 Generated output files are excluded from Git version control.
@@ -558,7 +558,7 @@ Source-level typography validation and browser-rendered font verification are co
 
 ### Challenge 2: Preserving template positions
 
-Low-level generation retains the original anchors. After the initial geometry check, the CLI measures the year ink on a Chromium render and adjusts only the horizontal position of the years tspan in each staged full SVG. It validates the exact offset and checks the rendered gap again in Chromium and both PDFs. The 0.35 mm tolerance is an internal rendering tolerance. Vertical positions, transforms and font settings remain locked. Out-of-bounds text fails validation. The source checksums pin the repository templates after CRLF normalization. Review any new template version before updating those checksums.
+Low-level generation retains the original anchors. After the initial geometry check, the CLI measures the year ink on a Chromium render and adjusts only the horizontal position of the years tspan in each staged SVG. It validates the exact offset and checks the rendered gap again in Chromium and, for print, in the intermediate and final PDFs. Internal rendering tolerances are 0.35 mm for full labels and 0.5 SVG units for Nested. Vertical positions, transforms and font settings remain locked. Out-of-bounds text fails validation. The source checksums pin the repository templates after CRLF normalization. Review any new template version before updating those checksums.
 
 ### Challenge 3: SVG Template Integrity
 
@@ -793,7 +793,7 @@ The generator is designed to retain:
 
 Only designated editable text elements are modified.
 
-The nested label retains the XX position. Full labels use calendar alignment unless --template-position is set.
+All three CLI variants use calendar alignment unless --template-position is set.
 
 ---
 

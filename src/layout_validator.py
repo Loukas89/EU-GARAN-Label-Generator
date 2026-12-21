@@ -260,7 +260,7 @@ def _check_structure(
             raise LayoutValidationError(f"{name}: original transform changed.")
 
         if name == "XX" and year_x is not None:
-            if (variant == "nested" or len(b) != 1 or b[0].get("x") != year_x
+            if (len(b) != 1 or b[0].get("x") != year_x
                     or a[0].get("x") != "0"):
                 raise LayoutValidationError("Unexpected year offset")
             b[0].set("x", "0")
