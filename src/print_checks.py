@@ -12,6 +12,7 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image
 import zxingcpp
+from year_alignment import verify_gap
 from exporter import validate_svg_file
 from font_validator import get_font_files
 
@@ -33,7 +34,7 @@ def verify_qr(image):
             raise ValueError(f"QR side measures only {mm:.2f} mm at 95 x 100 mm")
 
 
-def check_browser_qr(page):
+def render_full_label(page):
     """Rasterize the currently validated full label at 12 pixels per mm."""
     original = page.viewport_size
     try:
@@ -45,13 +46,17 @@ def check_browser_qr(page):
             s.style.height = '1200px';
         }""")
         with Image.open(BytesIO(svg.screenshot())) as image:
-            verify_qr(image.convert("L"))
+            return image.convert("L")
     finally:
         if original:
             page.set_viewport_size(original)
 
 
-def verify_pdf(path):
+def check_browser_qr(page):
+    verify_qr(render_full_label(page))
+
+
+def verify_pdf(path, *, aligned=False):
     import pymupdf
 
     with pymupdf.open(path) as doc:
@@ -75,7 +80,10 @@ def verify_pdf(path):
         if sizes != {9, 80}:
             raise ValueError("Cannot verify editable PDF font sizes")
         pixels = page.get_pixmap(dpi=300, colorspace=pymupdf.csGRAY)
-        verify_qr(Image.frombytes("L", (pixels.width, pixels.height), pixels.samples))
+        image = Image.frombytes("L", (pixels.width, pixels.height), pixels.samples)
+        verify_qr(image)
+        if aligned:
+            verify_gap(image, "black_white")
 
 
 def _proof_environment(folder):
@@ -131,7 +139,7 @@ def find_inkscape() -> str:
     )
 
 
-def export_print_proof(source: Path) -> Path:
+def export_print_proof(source: Path, *, aligned=False) -> Path:
     """Use only the staged monochrome label. Never edit a published SVG."""
     executable = find_inkscape()
     pdf = source.with_suffix(".pdf")
@@ -150,6 +158,6 @@ def export_print_proof(source: Path) -> Path:
         )
         if not proof.is_file():
             raise RuntimeError(f"Inkscape ran but produced no PDF ({executable})")
-        verify_pdf(proof)
+        verify_pdf(proof, aligned=aligned)
         os.replace(proof, pdf)
     return pdf

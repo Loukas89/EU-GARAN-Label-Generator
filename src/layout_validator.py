@@ -219,11 +219,12 @@ def _check_structure(
     generated_tree,
     variant,
     indices,
+    year_x=None,
 ):
     """
     Compare exact XML, CSS and artwork.
 
-    Ignore only permitted editable text only.
+    Allow only editable text and the independently calculated full-label offset.
     """
 
     before = deepcopy(reference_tree)
@@ -257,6 +258,12 @@ def _check_structure(
 
         if a.get("transform") != b.get("transform"):
             raise LayoutValidationError(f"{name}: original transform changed.")
+
+        if name == "XX" and year_x is not None:
+            if (variant == "nested" or len(b) != 1 or b[0].get("x") != year_x
+                    or a[0].get("x") != "0"):
+                raise LayoutValidationError("Unexpected year offset")
+            b[0].set("x", "0")
 
         _clear_text(a)
         _clear_text(b)
@@ -775,7 +782,7 @@ def validation_page():
 def _measure_all(
     svg_path: Path,
     variant: str,
-    *, page=None,
+    *, page=None, year_x=None,
 ):
 
     validate_variant(variant)
@@ -806,6 +813,7 @@ def _measure_all(
         generated_tree,
         variant,
         indices,
+        year_x=year_x,
     )
 
     def measure(active):
@@ -861,7 +869,7 @@ def validate_label_layout(
     svg_path: Path,
     variant: str,
     placement_mode: str = "official",
-    *, page=None,
+    *, page=None, year_x=None,
 ) -> list[TextMeasurement]:
     """Check original anchors, actual faces and bounds without moving text."""
     if placement_mode != "official":
@@ -870,7 +878,7 @@ def validate_label_layout(
     generated, original = _measure_all(
         svg_path,
         variant,
-        page=page,
+        page=page, year_x=year_x,
     )
 
     current = {
@@ -897,7 +905,8 @@ def validate_label_layout(
             spec,
         )
 
-        if (abs(item.x - basis.x) > ANCHOR_TOLERANCE
+        offset = float(year_x) if name == "XX" and year_x is not None else 0
+        if (abs(item.x - basis.x - offset) > ANCHOR_TOLERANCE
                 or item.transform != spec["transform"]):
             raise LayoutValidationError(f"{name}: original anchor changed.")
 

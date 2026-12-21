@@ -83,7 +83,7 @@ def _process(pdf, convert):
         raise ValueError("Expected paper white and pure process black")
 
 
-def export_cmyk(proof: Path) -> Path:
+def export_cmyk(proof: Path, *, aligned=False) -> Path:
     """Publish only after reopening and validating the converted document."""
     import pikepdf as pk
 
@@ -95,6 +95,6 @@ def export_cmyk(proof: Path) -> Path:
             pdf.save(staged)
         with pk.open(staged) as pdf:
             _process(pdf, convert=False)
-        verify_pdf(staged)
+        verify_pdf(staged, aligned=aligned)
         staged.replace(target)
     return target
