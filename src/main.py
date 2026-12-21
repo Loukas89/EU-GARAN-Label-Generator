@@ -15,6 +15,7 @@ from excel_reader import (
 from exporter import OUTPUT_DIRECTORIES
 from label_generator import generate_product_labels
 from layout_validator import validate_label_layout, validation_page
+from cmyk import export_cmyk
 from print_checks import check_browser_qr, export_print_proof
 from report_generator import (
     GenerationReport,
@@ -60,7 +61,7 @@ def parse_arguments():
     )
 
     parser.add_argument("--print-pdf", action="store_true",
-                        help="Also generate a 95 x 100 mm monochrome PDF proof using Inkscape.")
+                        help="Also generate a 95 x 100 mm monochrome proof and K-only CMYK PDF using Inkscape.")
     return parser.parse_args()
 
 
@@ -81,7 +82,7 @@ def publish_validated_files(
     Restore existing files when publication fails.
     """
 
-    variants = SVG_VARIANTS + (("proof",) if "proof" in generated_files else ())
+    variants = SVG_VARIANTS + (("proof", "cmyk") if "proof" in generated_files else ())
     if set(generated_files) != set(variants):
         raise ValueError(
             "Generated SVG variants are incomplete."
@@ -111,7 +112,7 @@ def publish_validated_files(
                     f"Missing staged SVG: {source}"
                 )
 
-            destination_dir = OUTPUT_DIRECTORIES["black_white" if variant == "proof" else variant]
+            destination_dir = OUTPUT_DIRECTORIES["black_white" if variant in ("proof", "cmyk") else variant]
             destination_dir.mkdir(
                 parents=True,
                 exist_ok=True,
@@ -266,6 +267,7 @@ def process_product(product, report, page, print_pdf=False):
 
             if print_pdf:
                 generated_files["proof"] = export_print_proof(generated_files["black_white"])
+                generated_files["cmyk"] = export_cmyk(generated_files["proof"])
 
             # --------------------------------------
             # 3. Publish validated SVG files
@@ -286,6 +288,8 @@ def process_product(product, report, page, print_pdf=False):
             face_binding=page._garan_face_warning,
         )
 
+        if print_pdf:
+            print(f"[CMYK] {final_files['cmyk']}")
         print(f"[VALIDATED] {product.sku}")
 
         return True

@@ -102,7 +102,12 @@ class TestLabels(unittest.TestCase):
                         check_browser_qr(page)
                 source = files["black_white"]
                 before = source.read_bytes()
-                verify_pdf(export_print_proof(source))
+                from cmyk import export_cmyk
+                proof = export_print_proof(source)
+                verify_pdf(proof)
+                original = proof.read_bytes()
+                verify_pdf(export_cmyk(proof))
+                self.assertEqual(original, proof.read_bytes())
                 self.assertEqual(before, source.read_bytes())
             bad = replace(PRODUCT, model_identifier="W" * 40)
             path = gen.generate_label(bad, "colour", self.folder)
