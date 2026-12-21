@@ -4,6 +4,8 @@ from math import hypot
 import os
 from pathlib import Path
 import subprocess
+import shutil
+import sys
 from tempfile import TemporaryDirectory
 
 from xml.etree import ElementTree as ET
@@ -95,8 +97,43 @@ def _proof_environment(folder):
     return dict(os.environ, FONTCONFIG_FILE=str(path))
 
 
+def find_inkscape() -> str:
+    """Resolve the CLI before launching it, including default Windows installs."""
+    override = os.environ.get("GARAN_INKSCAPE", "").strip().strip('"')
+    if override:
+        executable = shutil.which(os.path.expandvars(override))
+        if not executable:
+            raise FileNotFoundError(
+                f"Invalid GARAN_INKSCAPE ({override}). Set it to the full executable path."
+            )
+        return executable
+
+    if sys.platform == "win32":
+        roots = [os.environ.get(name) for name in
+                 ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)")]
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            roots.extend([str(Path(local) / "Programs"), local])
+        for root in filter(None, roots):
+            for folder in ("bin", ""):
+                for name in ("inkscape.com", "inkscape.exe"):
+                    candidate = Path(root) / "Inkscape" / folder / name
+                    if candidate.is_file():
+                        return str(candidate)
+
+    executable = shutil.which("inkscape")
+    if executable:
+        return executable
+    raise FileNotFoundError(
+        "Inkscape not found. Install Inkscape from https://inkscape.org/ "
+        "or set GARAN_INKSCAPE to its full executable path. "
+        "For SVG only, omit --print-pdf."
+    )
+
+
 def export_print_proof(source: Path) -> Path:
     """Use only the staged monochrome label. Never edit a published SVG."""
+    executable = find_inkscape()
     pdf = source.with_suffix(".pdf")
     tree = validate_svg_file(source, "0 0 269.29 283.46")
     root = tree.getroot()
@@ -107,10 +144,12 @@ def export_print_proof(source: Path) -> Path:
         tree.write(str(sized), encoding="UTF-8", xml_declaration=True)
         proof = sized.with_suffix(".pdf")
         subprocess.run(
-            [os.environ.get("GARAN_INKSCAPE", "inkscape"), str(sized.resolve()),
+            [executable, str(sized.resolve()),
              "--export-area-page", f"--export-filename={proof.resolve()}"],
             check=True, timeout=60, env=_proof_environment(Path(tmp).resolve()),
         )
+        if not proof.is_file():
+            raise RuntimeError(f"Inkscape ran but produced no PDF ({executable})")
         verify_pdf(proof)
         os.replace(proof, pdf)
     return pdf

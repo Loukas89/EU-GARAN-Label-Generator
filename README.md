@@ -451,7 +451,7 @@ python src/main.py
 
 ### Optional monochrome PDF proof
 
-Install Inkscape and add its executable to PATH or set GARAN_INKSCAPE to the full executable path. Then run
+Install Inkscape. Windows checks standard Program Files and per-user installation folders automatically, then PATH. Set GARAN_INKSCAPE to the full executable path to override discovery. Then run
 
 ```powershell
 python src/main.py --print-pdf
