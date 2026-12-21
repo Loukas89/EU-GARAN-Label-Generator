@@ -393,6 +393,7 @@ fonttools
 Pillow>=10
 zxing-cpp>=2.3
 PyMuPDF>=1.24
+pikepdf>=10.0
 ```
 
 These dependencies are declared in `requirements.txt`.
@@ -449,7 +450,7 @@ Run the application from the project root:
 python src/main.py
 ```
 
-### Optional monochrome PDF proof
+### Optional monochrome print PDF and proof
 
 Install Inkscape. Windows checks standard Program Files and per-user installation folders automatically, then PATH. Set GARAN_INKSCAPE to the full executable path to override discovery. Then run
 
@@ -457,9 +458,11 @@ Install Inkscape. Windows checks standard Program Files and per-user installatio
 python src/main.py --print-pdf
 ```
 
-The normal command still publishes three SVGs. Both full labels undergo a QR check at a simulated 95 × 100 mm using one Chromium session per batch. Only the optional command adds a single-page PDF under output/print. It sizes a temporary copy and checks the exported page, editable font faces and sizes, QR destination and minimum detected side length. A failure prevents new files for this SKU from being published. Prior files can remain on disk. Use only files listed in the latest successful report.
+The normal command still publishes three SVGs. Both full labels undergo a QR check at a simulated 95 × 100 mm using one Chromium session per batch. The optional command adds two single-page PDFs under output/print. It sizes a temporary copy and checks the exported page, editable font faces and sizes, QR destination and minimum detected side length. A failure prevents new files for this SKU from being published. Prior files can remain on disk. Use only files listed in the latest successful report.
 
-The PDF is a size proof. It does not certify CMYK, the outlined translations' type size or physical scannability. For a paper test, print at actual size (100%) with fitting disabled, measure the page and scan the QR on a phone. Keep the nested SVG for digital use only.
+Use the file ending in `_black_white_CMYK.pdf` for the monochrome print handoff. The file ending in `_black_white.pdf` remains the RGB size proof. Refresh dependencies with `python -m pip install -r requirements.txt` before using this option.
+
+The converter maps only the known monochrome template inks to DeviceCMYK paper white and pure process black (0/0/0/100), including the QR forms. It reopens the result and repeats the dimension, text and QR checks. Unexpected colours or unsupported graphics abort publication. SVG files are unaffected. This is a K-only vector PDF without an ICC output intent or PDF/X claim. Check any specific press profile with the printer. The checks cannot establish the nominal type size of outlined translations or physical scannability. For a paper test, print at actual size (100%) with fitting disabled, measure the page and scan the QR on a phone. Keep the nested SVG for digital use only.
 
 ### Inter Bold substitution
 
