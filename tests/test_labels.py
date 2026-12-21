@@ -13,7 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import label_generator as gen
 import layout_validator as layout
 from print_checks import verify_qr, verify_pdf, export_print_proof
-from main import prepare_full_label
+import main
+from main import prepare_label
+from report_generator import GenerationReport
 from year_alignment import verify_gap
 from validator import Product
 
@@ -101,6 +103,36 @@ class TestLabels(unittest.TestCase):
         with self.assertRaises(layout.LayoutValidationError):
             layout._check_structure(tree, changed, "colour", idx, "15")
 
+    def test_sku_filenames(self):
+        files = gen.generate_product_labels(replace(PRODUCT, sku="0048-01020"), self.folder)
+        self.assertEqual({p.name for p in files.values()}, {
+            "0048-01020_GARAN_PRINT.svg", "0048-01020_GARAN_WEB.svg",
+            "0048-01020_GARAN_NESTED.svg",
+        })
+
+    def test_wrong_nested_gap_rejected(self):
+        image = Image.new("L", (2211, 340), 255)
+        image.paste(0, (70, 100, 210, 280))
+        with self.assertRaisesRegex(ValueError, "calendar gap"):
+            verify_gap(image, "nested")
+
+    @unittest.skipUnless(os.getenv("GARAN_INTEGRATION"), "Requires Chromium, Inter and Inkscape")
+    def test_published_files_and_report(self):
+        dirs = {key: self.folder / path.name for key, path in main.OUTPUT_DIRECTORIES.items()}
+        report = GenerationReport()
+        with patch.object(main, "OUTPUT_DIR", self.folder), patch.dict(main.OUTPUT_DIRECTORIES, dirs):
+            with layout.validation_page() as page:
+                for pdf in (False, True):
+                    self.assertTrue(main.process_product(PRODUCT, report, page, print_pdf=pdf))
+                    expected = {"print/DEMO-001_GARAN_PRINT.svg", "web/DEMO-001_GARAN_WEB.svg",
+                                "web_nested/DEMO-001_GARAN_NESTED.svg"}
+                    if pdf:
+                        expected.add("print/DEMO-001_GARAN_PRINT_CMYK.pdf")
+                    reported = report.products[-1].generated_files
+                    self.assertEqual(set(reported.values()), {str(self.folder / f) for f in expected})
+                    self.assertEqual({p.relative_to(self.folder).as_posix()
+                                      for p in self.folder.rglob("*") if p.is_file()}, expected)
+
     def test_wrong_gap_rejected(self):
         image = Image.new("L", (1140, 1200), 255)
         image.paste(0, (50, 400, 200, 520))
@@ -118,10 +150,7 @@ class TestLabels(unittest.TestCase):
                 product = replace(PRODUCT, warranty_years=years)
                 files = gen.generate_product_labels(product, self.folder)
                 for key, path in files.items():
-                    if key == "nested":
-                        layout.validate_label_layout(path, key, page=page)
-                    else:
-                        prepare_full_label(path, key, page, aligned=True)
+                    prepare_label(path, key, page, aligned=True)
                 source = files["black_white"]
                 before = source.read_bytes()
                 from cmyk import export_cmyk

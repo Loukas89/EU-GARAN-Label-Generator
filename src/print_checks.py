@@ -34,17 +34,18 @@ def verify_qr(image):
             raise ValueError(f"QR side measures only {mm:.2f} mm at 95 x 100 mm")
 
 
-def render_full_label(page):
-    """Rasterize the currently validated full label at 12 pixels per mm."""
+def render_label(page, variant):
+    """Render full labels at 12 px/mm and Nested at 6 px per viewBox unit."""
+    width, height = (2211, 340) if variant == "nested" else (1140, 1200)
     original = page.viewport_size
     try:
-        page.set_viewport_size({"width": 1140, "height": 1200})
+        page.set_viewport_size({"width": width, "height": height})
         # The root can be inline or a standalone SVG. Size only the test view.
         svg = page.locator("svg")
-        svg.evaluate("""s => {
-            s.style.width = '1140px';
-            s.style.height = '1200px';
-        }""")
+        svg.evaluate("""(s, [w, h]) => {
+            s.style.width = w + 'px';
+            s.style.height = h + 'px';
+        }""", [width, height])
         with Image.open(BytesIO(svg.screenshot())) as image:
             return image.convert("L")
     finally:
@@ -53,7 +54,7 @@ def render_full_label(page):
 
 
 def check_browser_qr(page):
-    verify_qr(render_full_label(page))
+    verify_qr(render_label(page, "black_white"))
 
 
 def verify_pdf(path, *, aligned=False):

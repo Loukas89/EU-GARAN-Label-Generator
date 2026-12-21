@@ -116,7 +116,6 @@ def save_csv_report(
                 "Colour SVG",
                 "Black White SVG",
                 "Nested SVG",
-                "Print proof PDF",
                 "CMYK PDF",
             ],
         )
@@ -136,7 +135,6 @@ def save_csv_report(
                     "black_white", ""
                 ),
                 "CMYK PDF": item.generated_files.get("cmyk", ""),
-                "Print proof PDF": item.generated_files.get("proof", ""),
                 "Nested SVG": item.generated_files.get(
                     "nested", ""
                 ),

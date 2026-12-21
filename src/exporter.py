@@ -10,6 +10,8 @@ OUTPUT_DIR = BASE_DIR / "output"
 
 SVG_NS = "http://www.w3.org/2000/svg"
 
+SVG_SUFFIX = {"colour": "WEB", "black_white": "PRINT", "nested": "NESTED"}
+
 OUTPUT_DIRECTORIES = {
     "colour": OUTPUT_DIR / "web",
     "black_white": OUTPUT_DIR / "print",
@@ -128,7 +130,7 @@ def export_svg(
     )
 
     destination = output_directory / (
-        f"{sku}_GARAN_{variant}.svg"
+        f"{sku}_GARAN_{SVG_SUFFIX[variant]}.svg"
     )
 
     temporary_path = None
