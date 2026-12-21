@@ -61,3 +61,27 @@ class CodeReportTests(unittest.TestCase):
         self.assertTrue(sheet["G6"].is_date)
         self.assertEqual(sheet.auto_filter.ref, "A4:G6")
         self.assertFalse(any(c.hyperlink for row in sheet for c in row))
+
+    def test_three_columns(self):
+        self.sheet.delete_cols(5, 3)
+        self.sheet.delete_cols(3)
+        self.sheet.append(["002", "Brand", 2])
+        result = self.read()
+        self.assertTrue(result.compact)
+        product, = result.products
+        self.assertEqual(product.model_identifier, "001-20")
+        self.assertIsNone(product.producer_guarantee_confirmed)
+        self.assertEqual(result.errors[0]["model"], "002")
+
+    def test_partial_eligibility_rejected(self):
+        self.sheet.delete_cols(6, 2)
+        with self.assertRaises(reader.ExcelReaderError):
+            self.read()
+
+    def test_full_input_keeps_confirmations(self):
+        self.sheet["C2"] = "Manufacturer-Model"
+        self.assertEqual(self.read().products[0].model_identifier, "Manufacturer-Model")
+        self.sheet["E2"] = "NO"
+        result = self.read()
+        self.assertFalse(result.products)
+        self.assertIn("confirmed", result.errors[0]["error"])

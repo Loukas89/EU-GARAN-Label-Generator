@@ -90,7 +90,7 @@ Fixed graphics, QR codes, calendar elements and typography declarations are pres
 
 ### Input Validation
 
-The application checks required product information and GARAN eligibility confirmation fields.
+The application checks product information and, for full input, GARAN eligibility confirmation fields.
 
 It also implements a project-specific warranty-duration policy:
 
@@ -408,7 +408,17 @@ The application reads:
 dataset/products.xlsx
 ```
 
-### Required Columns
+### Three-column input
+
+Use the Products sheet with exactly these headings for products already checked for eligibility outside the generator. Code is used for both the file name and the model identifier on the full labels. Store it as text to preserve leading zeros.
+
+| Code | Brand | Warranty Years |
+|---|---|---|
+| 0048-01020 | Example Brand | 5 |
+
+No eligibility confirmations are inferred. Use the full format if the model differs or if you need to record the three confirmations. Partial sets of confirmation columns are rejected.
+
+### Full input
 
 | Column | Field | Description |
 |---|---|---|
@@ -485,7 +495,7 @@ The application:
 1. Reads the Excel workbook.
 2. Extracts product records.
 3. Applies input and warranty validation.
-4. Checks eligibility confirmations.
+4. Checks eligibility confirmations for full input.
 5. Generates the SVG variants.
 6. Validates layout and typography.
 7. Exports generated files.

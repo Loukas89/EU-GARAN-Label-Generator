@@ -434,6 +434,9 @@ def main():
         print(f"[EXCEL ERROR] {exc}")
         return 1
 
+    if read_result.compact:
+        print("[NOTICE] Code is the model identifier. Eligibility must be checked separately.")
+
     print(
         f"\nProduct rows: {read_result.total_rows}"
     )

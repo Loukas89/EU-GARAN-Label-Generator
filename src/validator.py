@@ -1,5 +1,5 @@
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 import re
 
@@ -14,9 +14,10 @@ class Product:
     brand: str
     model_identifier: str
     warranty_years: str
-    producer_guarantee_confirmed: bool
-    entire_product_covered: bool
-    no_additional_cost: bool
+    producer_guarantee_confirmed: bool | None
+    entire_product_covered: bool | None
+    no_additional_cost: bool | None
+    compact_input: bool = False
 
 
 def validate_xml_text(value: str, field_name: str) -> str:
@@ -129,30 +130,22 @@ def validate_product(product: Product) -> Product:
         product.warranty_years
     )
 
-    if product.producer_guarantee_confirmed is not True:
-        raise ProductValidationError(
-            "Producer guarantee must be confirmed."
-        )
+    if product.compact_input:
+        if model != code or any(value is not None for value in (
+            product.producer_guarantee_confirmed,
+            product.entire_product_covered,
+            product.no_additional_cost,
+        )):
+            raise ProductValidationError("Invalid three-column product.")
+    else:
+        if product.producer_guarantee_confirmed is not True:
+            raise ProductValidationError("Producer guarantee must be confirmed.")
+        if product.entire_product_covered is not True:
+            raise ProductValidationError("Guarantee must cover the entire product.")
+        if product.no_additional_cost is not True:
+            raise ProductValidationError("Guarantee must have no additional cost.")
 
-    if product.entire_product_covered is not True:
-        raise ProductValidationError(
-            "Guarantee must cover the entire product."
-        )
-
-    if product.no_additional_cost is not True:
-        raise ProductValidationError(
-            "Guarantee must have no additional cost."
-        )
-
-    return Product(
-        code=code,
-        brand=brand,
-        model_identifier=model,
-        warranty_years=years,
-        producer_guarantee_confirmed=True,
-        entire_product_covered=True,
-        no_additional_cost=True,
-    )
+    return replace(product, code=code, brand=brand, model_identifier=model, warranty_years=years)
 
 
 # ==================================================

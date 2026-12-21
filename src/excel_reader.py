@@ -23,6 +23,8 @@ DEFAULT_EXCEL_PATH = (
 
 SHEET_NAME = "Products"
 
+COMPACT_COLUMNS = frozenset({"Code", "Brand", "Warranty Years"})
+
 REQUIRED_COLUMNS = (
     "Code",
     "Brand",
@@ -47,6 +49,7 @@ class ExcelReadResult:
     products: list[Product] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     total_rows: int = 0
+    compact: bool = False
 
 
 # ==================================================
@@ -134,6 +137,9 @@ def get_column_mapping(worksheet) -> dict:
 
             mapping[heading] = index
 
+    if mapping.keys() == COMPACT_COLUMNS:
+        return mapping
+
     missing = [
         column
         for column in REQUIRED_COLUMNS
@@ -195,6 +201,7 @@ def read_products(
         worksheet = workbook[SHEET_NAME]
 
         mapping = get_column_mapping(worksheet)
+        result.compact = mapping.keys() == COMPACT_COLUMNS
 
         for row_number, row in enumerate(
             worksheet.iter_rows(
@@ -221,9 +228,13 @@ def read_products(
 
                 return row[index]
 
-            code = cell_to_text(
-                get_value("Code")
-            )
+            code = cell_to_text(get_value("Code"))
+            model = code if result.compact else cell_to_text(get_value("Model Identifier"))
+
+            def confirmation(column):
+                if result.compact:
+                    return None
+                return parse_boolean(get_value(column), column)
 
             try:
                 # ----------------------------------
@@ -248,36 +259,14 @@ def read_products(
 
                 product = Product(
                     code=code,
-                    brand=cell_to_text(
-                        get_value("Brand")
-                    ),
-                    model_identifier=cell_to_text(
-                        get_value("Model Identifier")
-                    ),
-                    warranty_years=cell_to_text(
-                        get_value("Warranty Years")
-                    ),
-                    producer_guarantee_confirmed=parse_boolean(
-                        get_value(
-                            "Producer Guarantee Confirmed"
-                        ),
-                        "Producer Guarantee Confirmed",
-                    ),
-                    entire_product_covered=parse_boolean(
-                        get_value(
-                            "Entire Product Covered"
-                        ),
-                        "Entire Product Covered",
-                    ),
-                    no_additional_cost=parse_boolean(
-                        get_value("No Additional Cost"),
-                        "No Additional Cost",
-                    ),
+                    brand=cell_to_text(get_value("Brand")),
+                    model_identifier=model,
+                    warranty_years=cell_to_text(get_value("Warranty Years")),
+                    producer_guarantee_confirmed=confirmation("Producer Guarantee Confirmed"),
+                    entire_product_covered=confirmation("Entire Product Covered"),
+                    no_additional_cost=confirmation("No Additional Cost"),
+                    compact_input=result.compact,
                 )
-
-                # ----------------------------------
-                # 3. Validate legal input conditions
-                # ----------------------------------
 
                 validated = validate_product(product)
 
@@ -294,7 +283,7 @@ def read_products(
                         "row": row_number,
                         "code": code,
                         "brand": cell_to_text(get_value("Brand")),
-                        "model": cell_to_text(get_value("Model Identifier")),
+                        "model": model,
                         "years": cell_to_text(get_value("Warranty Years")),
                         "error": str(exc),
                     }
