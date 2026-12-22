@@ -1,5 +1,6 @@
 
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -21,7 +22,11 @@ DEFAULT_EXCEL_PATH = (
     BASE_DIR / "dataset" / "products.xlsx"
 )
 
-SHEET_NAME = "Products"
+# Match only the unedited demo shipped in dataset/, never a user's edited copy.
+DEMO_SHA256 = "7c2d6c0f3d55fecbee78d499e0e8a8d7451b9b3e7ded2aa9ae30562eb3b400d5"
+HEADER_ROWS = 30
+
+COMPACT_COLUMNS = frozenset({"Code", "Brand", "Warranty Years"})
 
 REQUIRED_COLUMNS = (
     "Code",
@@ -47,6 +52,9 @@ class ExcelReadResult:
     products: list[Product] = field(default_factory=list)
     errors: list[dict] = field(default_factory=list)
     total_rows: int = 0
+    compact: bool = False
+    sheet_name: str = ""
+    header_row: int = 0
 
 
 # ==================================================
@@ -102,51 +110,79 @@ def parse_boolean(value, column_name: str) -> bool:
 # HEADER VALIDATION
 # ==================================================
 
-def get_column_mapping(worksheet) -> dict:
-    """Locate required columns by exact header names."""
-
-    header_values = next(
-        worksheet.iter_rows(
-            min_row=1,
-            max_row=1,
-            values_only=True,
-        ),
-        None,
-    )
-
-    if header_values is None:
-        raise ExcelReaderError(
-            "The Products worksheet is empty."
+def find_workbook(directory: Path) -> Path:
+    """Choose one input without guessing between different catalogues."""
+    try:
+        paths = sorted(
+            path for path in directory.iterdir()
+            if path.suffix.casefold() == ".xlsx" and not path.name.startswith("~$")
+            and path.is_file()
         )
+        demo = directory / DEFAULT_EXCEL_PATH.name
+        if len(paths) > 1 and demo in paths and demo.stat().st_size == 3924:
+            if sha256(demo.read_bytes()).hexdigest() == DEMO_SHA256:
+                paths.remove(demo)
+    except OSError as exc:
+        raise ExcelReaderError(f"Cannot inspect {directory}: {exc}") from exc
+    if not paths:
+        raise ExcelReaderError(f"No .xlsx file in {directory}. Specify --input PATH.")
+    if len(paths) > 1:
+        names = ", ".join(path.name for path in paths)
+        raise ExcelReaderError(f"Multiple workbooks: {names}. Specify --input PATH.")
+    return paths[0]
 
-    mapping = {}
 
-    for index, value in enumerate(header_values):
-        heading = cell_to_text(value)
+HEADINGS = {name.casefold(): name for name in REQUIRED_COLUMNS}
+HEADINGS["sku"] = "Code"
 
-        if heading == "SKU":  # Compatibility with older workbooks only
-            heading = "Code"
-        if heading:
-            if heading in mapping:
-                raise ExcelReaderError(
-                    f"Duplicate column heading: {heading}"
-                )
 
-            mapping[heading] = index
+def locate_header(worksheet):
+    """Match known fields only. An incomplete full layout must never become compact."""
+    rows = worksheet.iter_rows(max_row=HEADER_ROWS, values_only=True)
+    for number, row in enumerate(rows, 1):
+        mapping = {}
+        duplicates = set()
+        for index, value in enumerate(row):
+            key = " ".join(cell_to_text(value).split()).casefold()
+            name = HEADINGS.get(key)
+            if name:
+                if name in mapping:
+                    duplicates.add(name)
+                mapping[name] = index
+        if not COMPACT_COLUMNS.issubset(mapping):
+            continue
+        if duplicates:
+            raise ExcelReaderError("Duplicate column heading: " + ", ".join(sorted(duplicates)))
+        if mapping.keys() != COMPACT_COLUMNS:
+            missing = [key for key in REQUIRED_COLUMNS if key not in mapping]
+            if missing:
+                raise ExcelReaderError("Missing required Excel columns: " + ", ".join(missing))
+        return number, mapping
+    return None
 
-    missing = [
-        column
-        for column in REQUIRED_COLUMNS
-        if column not in mapping
-    ]
 
-    if missing:
+def select_sheet(workbook, sheet_name):
+    sheets = [ws for ws in workbook.worksheets if ws.sheet_state == "visible"]
+    if sheet_name is not None:
+        sheets = [ws for ws in sheets if ws.title == sheet_name]
+        if not sheets:
+            raise ExcelReaderError(f"Visible worksheet not found: {sheet_name!r}")
+    candidates = []
+    for ws in sheets:
+        try:
+            header = locate_header(ws)
+        except ExcelReaderError as exc:
+            raise ExcelReaderError(f"{ws.title}: {exc}. Use --sheet NAME to select a sheet.") from exc
+        if header:
+            candidates.append((ws, *header))
+    if not candidates:
         raise ExcelReaderError(
-            "Missing required Excel columns: "
-            + ", ".join(missing)
+            f"No visible worksheet with Code, Brand and Warranty Years in the first {HEADER_ROWS} rows."
         )
-
-    return mapping
+    if len(candidates) > 1:
+        names = ", ".join(ws.title for ws, _, _ in candidates)
+        raise ExcelReaderError(f"Multiple product sheets: {names}. Specify --sheet NAME.")
+    return candidates[0]
 
 
 # ==================================================
@@ -154,7 +190,7 @@ def get_column_mapping(worksheet) -> dict:
 # ==================================================
 
 def read_products(
-    excel_path: Path = DEFAULT_EXCEL_PATH,
+    excel_path: Path | None = None, *, sheet_name: str | None = None,
 ) -> ExcelReadResult:
     """
     Read and validate GARAN product records.
@@ -163,6 +199,8 @@ def read_products(
     product validation, including invalid rows.
     """
 
+    if excel_path is None:
+        excel_path = find_workbook(DEFAULT_EXCEL_PATH.parent)
     excel_path = Path(excel_path).resolve()
 
     if not excel_path.is_file():
@@ -186,29 +224,17 @@ def read_products(
         ) from exc
 
     try:
-        if SHEET_NAME not in workbook.sheetnames:
-            raise ExcelReaderError(
-                f"Required worksheet '{SHEET_NAME}' "
-                "was not found."
-            )
-
-        worksheet = workbook[SHEET_NAME]
-
-        mapping = get_column_mapping(worksheet)
+        worksheet, header_row, mapping = select_sheet(workbook, sheet_name)
+        result.sheet_name = worksheet.title
+        result.header_row = header_row
+        result.compact = mapping.keys() == COMPACT_COLUMNS
 
         for row_number, row in enumerate(
-            worksheet.iter_rows(
-                min_row=2,
-                values_only=True,
-            ),
-            start=2,
+            worksheet.iter_rows(min_row=header_row + 1, values_only=True),
+            start=header_row + 1,
         ):
-            # Ignore completely empty rows.
-            if not any(
-                value is not None
-                and cell_to_text(value) != ""
-                for value in row
-            ):
+            # Ignore notes or totals that only occupy unrelated columns.
+            if not any(i < len(row) and cell_to_text(row[i]) for i in mapping.values()):
                 continue
 
             result.total_rows += 1
@@ -221,9 +247,13 @@ def read_products(
 
                 return row[index]
 
-            code = cell_to_text(
-                get_value("Code")
-            )
+            code = cell_to_text(get_value("Code"))
+            model = code if result.compact else cell_to_text(get_value("Model Identifier"))
+
+            def confirmation(column):
+                if result.compact:
+                    return None
+                return parse_boolean(get_value(column), column)
 
             try:
                 # ----------------------------------
@@ -248,36 +278,14 @@ def read_products(
 
                 product = Product(
                     code=code,
-                    brand=cell_to_text(
-                        get_value("Brand")
-                    ),
-                    model_identifier=cell_to_text(
-                        get_value("Model Identifier")
-                    ),
-                    warranty_years=cell_to_text(
-                        get_value("Warranty Years")
-                    ),
-                    producer_guarantee_confirmed=parse_boolean(
-                        get_value(
-                            "Producer Guarantee Confirmed"
-                        ),
-                        "Producer Guarantee Confirmed",
-                    ),
-                    entire_product_covered=parse_boolean(
-                        get_value(
-                            "Entire Product Covered"
-                        ),
-                        "Entire Product Covered",
-                    ),
-                    no_additional_cost=parse_boolean(
-                        get_value("No Additional Cost"),
-                        "No Additional Cost",
-                    ),
+                    brand=cell_to_text(get_value("Brand")),
+                    model_identifier=model,
+                    warranty_years=cell_to_text(get_value("Warranty Years")),
+                    producer_guarantee_confirmed=confirmation("Producer Guarantee Confirmed"),
+                    entire_product_covered=confirmation("Entire Product Covered"),
+                    no_additional_cost=confirmation("No Additional Cost"),
+                    compact_input=result.compact,
                 )
-
-                # ----------------------------------
-                # 3. Validate legal input conditions
-                # ----------------------------------
 
                 validated = validate_product(product)
 
@@ -294,7 +302,7 @@ def read_products(
                         "row": row_number,
                         "code": code,
                         "brand": cell_to_text(get_value("Brand")),
-                        "model": cell_to_text(get_value("Model Identifier")),
+                        "model": model,
                         "years": cell_to_text(get_value("Warranty Years")),
                         "error": str(exc),
                     }

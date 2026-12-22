@@ -9,6 +9,7 @@ from pathlib import Path
 
 from excel_reader import (
     DEFAULT_EXCEL_PATH,
+    find_workbook,
     ExcelReaderError,
     read_products,
 )
@@ -57,8 +58,10 @@ def parse_arguments():
     parser.add_argument(
         "--input",
         type=Path,
-        default=DEFAULT_EXCEL_PATH,
-        help="Path to the product dataset.",
+        help="Workbook path. By default, discover a single .xlsx in dataset/.",
+    )
+    parser.add_argument(
+        "--sheet", help="Name of the visible worksheet to read if several match.",
     )
 
     parser.add_argument("--print-pdf", action="store_true",
@@ -426,13 +429,16 @@ def main():
     # ----------------------------------------------
 
     try:
-        read_result = read_products(
-            arguments.input
-        )
+        source = arguments.input or find_workbook(DEFAULT_EXCEL_PATH.parent)
+        read_result = read_products(source, sheet_name=arguments.sheet)
+        print(f"[INPUT] {source} | {read_result.sheet_name} | header row {read_result.header_row}")
 
     except ExcelReaderError as exc:
         print(f"[EXCEL ERROR] {exc}")
         return 1
+
+    if read_result.compact:
+        print("[NOTICE] Code is the model identifier. Eligibility must be checked separately.")
 
     print(
         f"\nProduct rows: {read_result.total_rows}"

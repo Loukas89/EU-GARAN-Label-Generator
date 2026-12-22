@@ -90,7 +90,7 @@ Fixed graphics, QR codes, calendar elements and typography declarations are pres
 
 ### Input Validation
 
-The application checks required product information and GARAN eligibility confirmation fields.
+The application checks product information and, for full input, GARAN eligibility confirmation fields.
 
 It also implements a project-specific warranty-duration policy:
 
@@ -402,13 +402,21 @@ These dependencies are declared in `requirements.txt`.
 
 ## 9. Dataset Configuration
 
-The application reads:
+Place a single .xlsx workbook in `dataset/` under any name. Excel lock files beginning with `~$` are ignored. The unchanged bundled demo `products.xlsx` is skipped if another workbook is present. If multiple files remain, specify `--input` to choose one. An edited demo counts as a regular workbook.
 
-```text
-dataset/products.xlsx
-```
+The reader looks for the header in the first 30 rows of each visible worksheet. Column order, capitalization and repeated spaces are ignored. Unrelated columns and rows containing only unrelated data are skipped. The console identifies the selected file, worksheet and header row. If several visible sheets match, select one with `--sheet`. Duplicates of recognized fields and incomplete full layouts are rejected.
 
-### Required Columns
+### Three-column input
+
+Use a worksheet containing these headings for products already checked for eligibility outside the generator. Code is used for both the file name and the model identifier on the full labels. Store it as text to preserve leading zeros.
+
+| Code | Brand | Warranty Years |
+|---|---|---|
+| 0048-01020 | Example Brand | 5 |
+
+No eligibility confirmations are inferred. Use the full format if the model differs or if you need to record the three confirmations. Partial sets of confirmation columns are rejected.
+
+### Full input
 
 | Column | Field | Description |
 |---|---|---|
@@ -438,17 +446,14 @@ Only fictional or explicitly authorized product data should be included in a pub
 
 ## 10. Usage
 
-Place the correctly formatted workbook in:
-
-```text
-dataset/products.xlsx
-```
-
-Run the application from the project root:
+Run from the project root. The first example discovers an input automatically. The second selects a specific file and tab.
 
 ```powershell
-python src/main.py
+python src/main.py --print-pdf
+python src/main.py --input "dataset/My products.xlsx" --sheet "Catalogue 2026" --print-pdf
 ```
+
+Omit `--print-pdf` for SVG output only. File and sheet options can be used independently.
 
 The bundled demo and older workbooks with the legacy `SKU` header still load. Use only one identifier column. Python callers should use `Product(code=...)` and `product.code`. Existing file names are unchanged.
 
@@ -485,7 +490,7 @@ The application:
 1. Reads the Excel workbook.
 2. Extracts product records.
 3. Applies input and warranty validation.
-4. Checks eligibility confirmations.
+4. Checks eligibility confirmations for full input.
 5. Generates the SVG variants.
 6. Validates layout and typography.
 7. Exports generated files.
